@@ -72,7 +72,7 @@ final class Panel {
         render()
         if let token { gtk_window_set_startup_id(window.t(), token) }
         gtk_window_present(window.t())
-        Log.write("Window shown")
+        Log.write("Window shown (\(Diagnostics.renderer(of: window)))")
     }
 
     /// A click on the tray icon: opens the window, or closes it when it is in front already.
@@ -593,7 +593,7 @@ final class Panel {
         case .failed(let reason): status = reason
         }
         if let message = recorderMessage ?? status { UI.append(section, UI.caption(message)) }
-        if model.shortcut.usesPortal, (GlobalShortcut.portalVersion ?? 0) >= 2 {
+        if model.shortcut.usesPortal, (model.shortcut.portalVersion ?? 0) >= 2 {
             UI.append(section, UI.align(UI.button("Change in System Settings…", ["flat"]) { [weak self] in self?.model.shortcut.configure() }, h: GTK_ALIGN_START))
         }
         return section

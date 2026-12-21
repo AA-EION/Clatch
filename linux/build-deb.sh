@@ -25,7 +25,13 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 PKG="$STAGE/clatch_${DEBVERSION}_${ARCH}"
 install -Dm755 "$BIN" "$PKG/usr/bin/clatch"
+# Debug symbols go to a separate file (a release asset) before the binary is stripped:
+# with it, offsets from a crash backtrace or a core dump resolve to function and line.
+mkdir -p "$OUT"
+DEBUG="$OUT/Clatch-${VERSION}-linux-${ARCH}.debug"
+objcopy --only-keep-debug --compress-debug-sections=zlib "$PKG/usr/bin/clatch" "$DEBUG"
 strip --strip-unneeded "$PKG/usr/bin/clatch"
+objcopy --add-gnu-debuglink="$DEBUG" "$PKG/usr/bin/clatch"
 install -Dm644 linux/package/com.issensoftware.Clatch.desktop "$PKG/usr/share/applications/com.issensoftware.Clatch.desktop"
 install -Dm644 linux/package/com.issensoftware.Clatch.metainfo.xml "$PKG/usr/share/metainfo/com.issensoftware.Clatch.metainfo.xml"
 install -Dm644 Resources/Icon/AppIcon.svg "$PKG/usr/share/icons/hicolor/scalable/apps/com.issensoftware.Clatch.svg"
@@ -75,5 +81,5 @@ done
 
 mkdir -p "$OUT"
 dpkg-deb --root-owner-group --build "$PKG" "$OUT/Clatch-${VERSION}-linux-${ARCH}.deb"
-echo "Built $OUT/Clatch-${VERSION}-linux-${ARCH}.deb"
+echo "Built $OUT/Clatch-${VERSION}-linux-${ARCH}.deb and its debug symbols, $(basename "$DEBUG")"
 dpkg-deb --info "$OUT/Clatch-${VERSION}-linux-${ARCH}.deb" | sed -n '/Depends/p'

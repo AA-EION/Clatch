@@ -17,7 +17,7 @@ if [ "$MODE" = build ]; then
         binutils gcc pkg-config dpkg-dev
 fi
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-    xvfb dbus dbus-x11 libglib2.0-bin desktop-file-utils imagemagick gcc python3
+    xvfb dbus dbus-x11 libglib2.0-bin desktop-file-utils imagemagick gcc python3 mesa-vulkan-drivers
 if [ "$MODE" = build ] && [ ! -x "$HOME/swift/usr/bin/swift" ]; then
     platform="ubuntu${VERSION_ID}"
     dir="ubuntu${VERSION_ID//./}"

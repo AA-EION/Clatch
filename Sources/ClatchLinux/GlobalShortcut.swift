@@ -37,42 +37,48 @@ final class GlobalShortcut {
     private var session: String?
     private var subscriptions: [UInt32] = []
     private let shortcutID = "switch-profile"
+    /// Bumped by every set(): answers that arrive for an earlier one are ignored.
+    private var generation = 0
+    /// The portal's GlobalShortcuts version, once asked (nil: none, or not known yet).
+    private(set) var portalVersion: UInt32?
 
     static let portalName = "org.freedesktop.portal.Desktop"
     static let portalPath = "/org/freedesktop/portal/desktop"
     static let portalInterface = "org.freedesktop.portal.GlobalShortcuts"
 
-    /// The portal's GlobalShortcuts version, or nil when the desktop has none.
-    static var portalVersion: UInt32? {
-        DBus.property(portalName, portalPath, portalInterface, "version").map { g_variant_get_uint32($0) }
-    }
-
     var usesPortal: Bool { if case .portal = status { true } else { status == .pending } }
 
     /// Binds `accelerator` (GTK syntax, "<Control><Alt><Super>c"), or turns the shortcut off with nil.
+    /// Never blocks: the portal (which may first have to be started) answers asynchronously.
     func set(_ accelerator: String?) {
         teardown()
+        generation += 1
+        let mine = generation
         guard let accelerator else {
             removeGnomeBinding()
             update(.off)
             return
         }
-        if Self.portalVersion != nil {
-            removeGnomeBinding()
-            bindWithPortal(accelerator)
-        } else if GnomeShortcut.isAvailable {
-            update(GnomeShortcut.set(binding: accelerator, command: "\(LinuxShell.quote(Desktop.clatchCommand)) --switch-next")
-                   ? .gnome(binding: accelerator) : .failed("GNOME did not accept the shortcut."))
-        } else {
-            update(.unsupported)
+        DBus.propertyAsync(Self.portalName, Self.portalPath, Self.portalInterface, "version") { [weak self] value in
+            guard let self, mine == self.generation else { return }
+            self.portalVersion = value.map { g_variant_get_uint32($0) }
+            if self.portalVersion != nil {
+                self.removeGnomeBinding()
+                self.bindWithPortal(accelerator)
+            } else if GnomeShortcut.isAvailable {
+                self.update(GnomeShortcut.set(binding: accelerator, command: "\(LinuxShell.quote(Desktop.clatchCommand)) --switch-next")
+                            ? .gnome(binding: accelerator) : .failed("GNOME did not accept the shortcut."))
+            } else {
+                self.update(.unsupported)
+            }
         }
     }
 
     /// Opens the desktop's own dialog to change the shortcut (portal version 2).
     func configure() {
-        guard let session, (Self.portalVersion ?? 0) >= 2 else { return }
-        DBus.call(Self.portalName, Self.portalPath, Self.portalInterface, "ConfigureShortcuts",
-                  V.tuple([V.objectPath(session), V.string(""), V.dict([])]))
+        guard let session, (portalVersion ?? 0) >= 2 else { return }
+        DBus.callAsync(Self.portalName, Self.portalPath, Self.portalInterface, "ConfigureShortcuts",
+                       V.tuple([V.objectPath(session), V.string(""), V.dict([])]))
     }
 
     private func update(_ new: Status) {
@@ -91,8 +97,9 @@ final class GlobalShortcut {
         update(.pending)
         // Lets the portal tell which app this is (xdg-desktop-portal 1.19+), so the
         // user's choice is kept for Clatch. Older portals don't have it; that's fine.
-        DBus.call(Self.portalName, Self.portalPath, "org.freedesktop.host.portal.Registry", "Register",
-                  V.tuple([V.string(Desktop.appID), V.dict([])]))
+        DBus.callAsync(Self.portalName, Self.portalPath, "org.freedesktop.host.portal.Registry", "Register",
+                       V.tuple([V.string(Desktop.appID), V.dict([])]))
+        let mine = generation
 
         subscriptions.append(DBus.subscribe(sender: Self.portalName, interface: Self.portalInterface, member: "Activated",
                                             path: Self.portalPath) { [weak self] _, parameters in
@@ -111,7 +118,7 @@ final class GlobalShortcut {
         request("CreateSession", { token in
             V.tuple([V.dict([("handle_token", V.string(token)), ("session_handle_token", V.string("clatch\(UInt32.random(in: 1...UInt32.max))"))])])
         }) { [weak self] results in
-            guard let self else { return }
+            guard let self, mine == self.generation else { return }
             guard let handle = results?["session_handle"].map(V.getString) else {
                 return self.update(.failed("The desktop did not open a shortcuts session."))
             }
@@ -122,6 +129,7 @@ final class GlobalShortcut {
 
     private func bind(_ accelerator: String) {
         guard let session else { return }
+        let mine = generation
         let trigger = PortalTrigger.from(accelerator: accelerator)
         let shortcut = V.tuple([V.string(shortcutID), V.dict([
             ("description", V.string("Open the Claude profile switcher")),
@@ -130,7 +138,8 @@ final class GlobalShortcut {
         request("BindShortcuts", { token in
             V.tuple([V.objectPath(session), V.array("(sa{sv})", [shortcut]), V.string(""), V.dict([("handle_token", V.string(token))])])
         }) { [weak self] results in
-            guard let self else { return }
+            guard let self, mine == self.generation else { return }
+            // Denied or cancelled in the desktop's dialog: say so, nothing else changes.
             guard let results else { return self.update(.failed("The shortcut was not confirmed.")) }
             var description: String?
             if let list = results["shortcuts"] {
@@ -160,7 +169,9 @@ final class GlobalShortcut {
             let response = V.getUInt32(V.child(parameters, 0))
             done(response == 0 ? V.readDict(V.child(parameters, 1)) : nil)
         }
-        if DBus.call(Self.portalName, Self.portalPath, Self.portalInterface, method, parameters(token), timeout: 10000) == nil {
+        DBus.callAsync(Self.portalName, Self.portalPath, Self.portalInterface, method, parameters(token)) { reply, error in
+            guard reply == nil else { return } // the answer comes as the Request's Response signal
+            Log.write("Shortcut portal \(method) failed: \(error ?? "no answer")")
             DBus.unsubscribe(subscription)
             done(nil)
         }
@@ -170,7 +181,7 @@ final class GlobalShortcut {
         subscriptions.forEach(DBus.unsubscribe)
         subscriptions = []
         if let session {
-            DBus.call(Self.portalName, session, "org.freedesktop.portal.Session", "Close")
+            DBus.callAsync(Self.portalName, session, "org.freedesktop.portal.Session", "Close")
         }
         session = nil
     }

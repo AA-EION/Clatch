@@ -95,6 +95,9 @@ final class AppModel {
     // MARK: - Lifecycle
 
     func start() {
+        // A save interrupted by a crash leaves its temporary file behind (see SafeFile).
+        let leftovers = SafeFile.removeLeftovers(in: store.paths.clatchRoot)
+        if leftovers > 0 { Log.write("Removed \(leftovers) temporary file(s) left by an interrupted save") }
         runtime.folders = { [weak self] in self?.profileFolders() ?? [:] }
         runtime.onChange = { [weak self] in self?.instancesChanged() }
         runtime.onUnexpectedExit = { [weak self] id in self?.watch(unexpectedExitOf: id) }
@@ -104,7 +107,11 @@ final class AppModel {
         shortcut.onPress = { [weak self] token in self?.hotKeyPressed(token: token, fromPortal: true) }
         shortcut.onRelease = { [weak self] in self?.switcher.shortcutReleased() }
         shortcut.onStatusChange = { [weak self] in self?.notify() }
-        shortcut.set(settings.hotKey)
+        // After the first window has had its chance to show; the portal answers asynchronously anyway.
+        after(0.5) { [weak self] in
+            guard let self else { return }
+            self.shortcut.set(self.settings.hotKey)
+        }
 
         router.onDisplacedHandler = { [weak self] handler in
             guard handler != Desktop.desktopEntry else { return }
@@ -116,7 +123,8 @@ final class AppModel {
         if settings.routeSignIns && sideBySide { router.enable() }
         else if LinkRouter.clatchIsHandler { router.disable(restoring: settings.claudeLinkHandlerBackup) }
         watchInstall()
-        checkForUpdates()
+        // Not during startup: the first window comes first, the network later (and at most once a day).
+        after(15) { [weak self] in self?.checkForUpdates() }
         Log.write("Clatch \(Self.version) started; \(sideBySide ? "side by side" : "one at a time"); \(state.accounts.count) profile(s); Claude \(Claude.isInstalled ? Claude.version ?? "installed" : "not found")")
     }
 
@@ -129,7 +137,8 @@ final class AppModel {
             finishInterruptedSwitchIfPossible()
             runtime.rescan()
         }
-        checkForUpdates()
+        // After the window is on screen, never while it is being realized.
+        after(3) { [weak self] in self?.checkForUpdates() }
     }
 
     func windowDidClose() {

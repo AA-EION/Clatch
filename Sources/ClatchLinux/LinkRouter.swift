@@ -114,28 +114,21 @@ final class LinkRouter {
     }
 }
 
-/// Checks Clatch's GitHub releases at most once a day (when Clatch starts or
-/// its window opens; no timer in between) and offers newer versions. It never
-/// downloads or installs anything itself.
+/// Checks Clatch's GitHub releases at most once a day (when Clatch has been
+/// running a little while, or its window opens; no timer in between) and
+/// offers newer versions. It never downloads or installs anything itself.
+/// The request goes through ReleaseCheck's single, process-wide URLSession:
+/// a session per check crashed Clatch when it was freed (see ReleaseCheck).
 @MainActor
 final class UpdateChecker {
-    struct Update: Equatable {
-        let version: String
-        let page: URL
-    }
-
-    nonisolated static let releasesAPI = URL(string: "https://api.github.com/repos/AA-EION/Clatch/releases?per_page=15")!
+    typealias Update = ReleaseCheck.Update
     private var checking = false
 
     func check(currentVersion: String, completion: @escaping @MainActor (Result<Update?, Error>) -> Void) {
         guard !checking else { return }
         checking = true
-        let request = Self.request(currentVersion)
-        // URLSession's callback arrives off the main thread; hop back.
-        // Ephemeral: no cookie store or cache folders in the user's home for one small request.
-        let task = URLSession(configuration: .ephemeral).dataTask(with: request) { data, _, error in
-            let result: Result<Update?, Error> = data.map { .success(Self.newest(in: $0, than: currentVersion)) }
-                ?? .failure(error ?? URLError(.badServerResponse))
+        ReleaseCheck.fetch(currentVersion: currentVersion) { result in
+            // URLSession's callback arrives off the main thread; everything else happens on it.
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.checking = false
@@ -143,31 +136,5 @@ final class UpdateChecker {
                 }
             }
         }
-        task.resume()
-    }
-
-    nonisolated private static func request(_ version: String) -> URLRequest {
-        var request = URLRequest(url: releasesAPI)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("Clatch/\(version)", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 15
-        return request
-    }
-
-    /// The newest published release above the current version. Prereleases
-    /// only count while you are running a prerelease yourself.
-    nonisolated static func newest(in data: Data, than current: String) -> Update? {
-        guard let releases = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-              let mine = AppVersion(current) else { return nil }
-        let acceptPrerelease = !mine.prerelease.isEmpty
-        let candidates = releases.compactMap { release -> (AppVersion, URL)? in
-            guard (release["draft"] as? Bool) != true,
-                  acceptPrerelease || (release["prerelease"] as? Bool) != true,
-                  let tag = release["tag_name"] as? String, let version = AppVersion(tag),
-                  let page = (release["html_url"] as? String).flatMap(URL.init(string:)) else { return nil }
-            return (version, page)
-        }
-        guard let best = candidates.max(by: { $0.0 < $1.0 }), mine < best.0 else { return nil }
-        return Update(version: best.0.description, page: best.1)
     }
 }

@@ -37,6 +37,34 @@ enum DBus {
 
     static var lastError: String?
 
+    /// A call that does not block the main loop: `done` gets the reply tuple, or nil and the error message.
+    static func callAsync(_ destination: String, _ path: String, _ interface: String, _ method: String,
+                          _ parameters: OpaquePointer? = nil, timeout: Int32 = 25000,
+                          _ done: (@MainActor (OpaquePointer?, String?) -> Void)? = nil) {
+        guard let session else { done?(nil, "no session bus"); return }
+        typealias Fn = @MainActor (OpaquePointer?, String?) -> Void
+        let box = Unmanaged.passRetained(Box(done ?? { _, _ in } as Fn)).toOpaque()
+        g_dbus_connection_call(session.t(), destination, path, interface, method, parameters, nil,
+                               G_DBUS_CALL_FLAGS_NONE, timeout, nil, { source, result, data in
+            let fn = Unmanaged<Box<Fn>>.fromOpaque(data!).takeRetainedValue().value
+            var error: UnsafeMutablePointer<GError>?
+            let reply = g_dbus_connection_call_finish(OpaquePointer(source), result, &error)
+            let message = error.flatMap { String(gstring: $0.pointee.message) }
+            g_clear_error(&error)
+            nonisolated(unsafe) let unsafeReply = reply
+            MainActor.assumeIsolated { fn(unsafeReply, message) }
+        }, box)
+    }
+
+    /// A property of a remote object, unwrapped, without blocking the main loop.
+    static func propertyAsync(_ destination: String, _ path: String, _ interface: String, _ name: String,
+                              _ done: @escaping @MainActor (OpaquePointer?) -> Void) {
+        callAsync(destination, path, "org.freedesktop.DBus.Properties", "Get",
+                  V.tuple([V.string(interface), V.string(name)]), timeout: 10000) { reply, _ in
+            done(reply.map { V.unwrap(V.child($0, 0)) })
+        }
+    }
+
     /// A property of a remote object, unwrapped.
     static func property(_ destination: String, _ path: String, _ interface: String, _ name: String) -> OpaquePointer? {
         guard let reply = call(destination, path, "org.freedesktop.DBus.Properties", "Get",

@@ -97,6 +97,22 @@ alive "$second" && fail "Bob's Claude should have been closed"
 wait_for "Claude to reopen for alice" lock_pid "$C"
 echo "ok 1c: switched back to alice, Bob parked, Claude reopened"
 
+# No GlobalShortcuts portal here: Clatch says so and carries on.
+grep -qE "Shortcut: (unsupported|gnome|pending|portal)" "$HOME/.local/state/Clatch/clatch.log" || fail "the shortcut status was not logged"
+echo "ok 1c+: without a shortcuts portal Clatch keeps running"
+
+# Quitting Clatch leaves Claude alone; a new Clatch finds it again (by its lock), no restart.
+running=$(lock_pid "$C")
+"$CLATCH" --quit
+wait_for "Clatch to exit" gone "^$CLATCH"
+alive "$running" || fail "quitting Clatch must not close Claude"
+asked=$(grep -c "to quit with signal" "$HOME/.local/state/Clatch/clatch.log" || true)
+start_clatch --background
+wait_for "the new Clatch to find Claude" grep -q "A profile's Claude started (pid $running)" "$HOME/.local/state/Clatch/clatch.log"
+alive "$running" || fail "the new Clatch must not restart Claude"
+[ "$(grep -c "to quit with signal" "$HOME/.local/state/Clatch/clatch.log")" = "$asked" ] || fail "Clatch signalled Claude on its own"
+echo "ok 1c++: Claude outlives Clatch, and the next Clatch reattaches to it"
+
 # Declined quit: Claude says no to the first request; nothing may move.
 "$CLATCH" --quit; sleep 0.5
 pkill -f "^$CLAUDE" || true; sleep 0.5

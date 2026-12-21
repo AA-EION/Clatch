@@ -33,6 +33,7 @@ if arguments.contains("--help") || arguments.contains("-h") {
     exit(0)
 }
 
+Log.start(header: "Clatch \(AppModel.version) (pid \(getpid()))")
 MainLoop.attachMainQueue()
 
 @MainActor
@@ -57,6 +58,7 @@ final class Application {
     }
 
     private func startup() {
+        Log.write(Diagnostics.environment())
         // Keep running with no window open: Clatch lives in the notification area.
         g_application_hold(app.t())
         UI.installStyle()

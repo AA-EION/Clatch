@@ -8,5 +8,6 @@ module CGtk [system] {
     link "cairo"
     link "pango-1.0"
     link "pangocairo-1.0"
+    link "curl"
     export *
 }

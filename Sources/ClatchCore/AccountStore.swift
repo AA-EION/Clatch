@@ -79,7 +79,11 @@ public final class AccountStore {
     public func save() throws {
         try fileManager.createDirectory(at: paths.clatchRoot, withIntermediateDirectories: true)
         let data = try Self.encoder.encode(state)
+        #if os(Linux)
+        try SafeFile.write(data, to: paths.stateFile) // see SafeFile: no stray .dat.nosync files after a crash
+        #else
         try data.write(to: paths.stateFile, options: .atomic)
+        #endif
     }
 
     // MARK: - Editing
@@ -229,7 +233,11 @@ public final class AccountStore {
             throw AccountStoreError.stashOccupied(outgoing.path)
         }
         try fileManager.createDirectory(at: paths.clatchRoot, withIntermediateDirectories: true)
+        #if os(Linux)
+        try SafeFile.write(Self.encoder.encode(journal), to: paths.journalFile)
+        #else
         try Self.encoder.encode(journal).write(to: paths.journalFile, options: .atomic)
+        #endif
         let incoming = paths.stash(for: journal.to)
         let incomingExisted = exists(incoming)
         do {

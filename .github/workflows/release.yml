@@ -152,7 +152,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux-${{ matrix.arch }}
-          path: dist/Clatch-*.deb
+          path: |
+            dist/Clatch-*.deb
+            dist/Clatch-*.debug
           if-no-files-found: error
 
   publish:

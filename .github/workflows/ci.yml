@@ -304,6 +304,8 @@ jobs:
         run: sudo apt-get install -y ./dist/Clatch-*.deb
       - name: End-to-end tests (installed package)
         run: xvfb-run -a dbus-run-session -- ./linux/tests/e2e.sh /usr/bin/clatch
+      - name: Starts with every GTK renderer (gl, ngl, cairo, vulkan)
+        run: xvfb-run -a dbus-run-session -- ./linux/tests/renderers.sh /usr/bin/clatch
       - name: Window screenshots
         if: always()
         run: xvfb-run -a -s "-screen 0 1000x900x24" dbus-run-session -- ./linux/tests/screenshots.sh /usr/bin/clatch shots
@@ -346,3 +348,27 @@ jobs:
         run: sudo apt-get install -y ./Clatch-*.deb
       - name: End-to-end tests (installed package)
         run: xvfb-run -a dbus-run-session -- ./linux/tests/e2e.sh /usr/bin/clatch
+
+  # ----------------------------------------------------------------------------
+  # The update-check crash (swift-corelibs-foundation #5203) needs libcurl 8.11+,
+  # which the Ubuntu 22.04/24.04 runners don't have. The official Swift image
+  # does: run the core tests there, with repeated HTTPS checks.
+  # ----------------------------------------------------------------------------
+  linux-new-libcurl:
+    name: Linux core · newer libcurl (swift:6.4.3 image)
+    runs-on: ubuntu-24.04
+    container: swift:6.4.3
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: GTK headers (the package also builds the app)
+        run: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libgtk-4-dev libadwaita-1-dev pkg-config ca-certificates
+      - name: libcurl version
+        run: |
+          version=$(dpkg-query -W -f '${Version}' libcurl4t64 2>/dev/null || dpkg-query -W -f '${Version}' libcurl4)
+          echo "libcurl $version"
+          dpkg --compare-versions "$version" ge 8.11 || echo "::warning::libcurl $version is older than 8.11: the regression check cannot reproduce the crash here"
+      - name: Core tests, with repeated HTTPS update checks
+        env:
+          CLATCH_HTTPS_REGRESSION_URL: https://raw.githubusercontent.com/AA-EION/Clatch/main/VERSION
+        run: swift test --filter "ReleaseCheckTests|SafeFileTests|LinuxHelperTests|AccountStoreTests"

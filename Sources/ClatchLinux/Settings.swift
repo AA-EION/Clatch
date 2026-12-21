@@ -39,7 +39,11 @@ struct Settings: Codable, Equatable {
         encoder.dateEncodingStrategy = .iso8601
         guard let data = try? encoder.encode(self) else { return }
         try? FileManager.default.createDirectory(at: Settings.file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: Settings.file, options: .atomic)
+        do {
+            try SafeFile.write(data, to: Settings.file)
+        } catch {
+            Log.write("Could not save the settings: \(error.localizedDescription)")
+        }
     }
 
     enum CodingKeys: String, CodingKey {
