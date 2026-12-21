@@ -32,6 +32,19 @@ static inline int clatch_pidfd_open(pid_t pid) {
 
 static inline GType clatch_string_type(void) { return G_TYPE_STRING; }
 
+/* Flag constants, read through C. Newer GLib/GTK headers mark flag enums with
+   G_GNUC_FLAG_ENUM, and Swift then imports them as option sets whose C-named
+   constants no longer exist. These accessors compile the same on every version. */
+static inline GApplicationFlags clatch_app_handles_command_line(void) { return G_APPLICATION_HANDLES_COMMAND_LINE; }
+static inline GSpawnFlags clatch_spawn_quiet(void) { return (GSpawnFlags)(G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL); }
+static inline GFileMonitorFlags clatch_monitor_watch_moves(void) { return G_FILE_MONITOR_WATCH_MOVES; }
+static inline GFileQueryInfoFlags clatch_query_info_none(void) { return G_FILE_QUERY_INFO_NONE; }
+static inline GIOCondition clatch_io_in(void) { return G_IO_IN; }
+static inline guint clatch_shift_mask(void) { return GDK_SHIFT_MASK; }
+static inline guint clatch_control_mask(void) { return GDK_CONTROL_MASK; }
+static inline guint clatch_alt_mask(void) { return GDK_ALT_MASK; }
+static inline guint clatch_super_mask(void) { return GDK_SUPER_MASK; }
+
 // ---- Diagnostics --------------------------------------------------------------------
 #include <execinfo.h>
 #include <pthread.h>

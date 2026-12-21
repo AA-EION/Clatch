@@ -217,7 +217,7 @@ enum Claude {
         defer { cArgv.forEach { free($0) }; cEnv.forEach { free($0) } }
         var error: UnsafeMutablePointer<GError>?
         let setup: GSpawnChildSetupFunc = { _ in _ = setsid() }
-        let flags = GSpawnFlags(rawValue: G_SPAWN_STDOUT_TO_DEV_NULL.rawValue | G_SPAWN_STDERR_TO_DEV_NULL.rawValue)
+        let flags = clatch_spawn_quiet()
         let ok = g_spawn_async(nil, &cArgv, &cEnv, flags, setup, nil, nil, &error)
         if ok == 0 {
             let message = error.flatMap { String(gstring: $0.pointee.message) } ?? "unknown error"

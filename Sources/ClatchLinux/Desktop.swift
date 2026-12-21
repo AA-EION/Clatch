@@ -79,7 +79,7 @@ enum ProfileShortcuts {
             if onDesktop {
                 let gfile = g_file_new_for_path(file.path)
                 var error: UnsafeMutablePointer<GError>?
-                g_file_set_attribute_string(gfile, "metadata::trusted", "true", G_FILE_QUERY_INFO_NONE, nil, &error)
+                g_file_set_attribute_string(gfile, "metadata::trusted", "true", clatch_query_info_none(), nil, &error)
                 g_clear_error(&error)
                 g_object_unref(gfile.map { GPtr($0) })
             }

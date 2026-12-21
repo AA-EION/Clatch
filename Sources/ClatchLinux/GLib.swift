@@ -20,7 +20,7 @@ enum MainLoop {
     static func attachMainQueue() {
         let fd = dispatchMainQueueHandle()
         guard fd >= 0 else { return }
-        g_unix_fd_add_full(G_PRIORITY_DEFAULT, fd, G_IO_IN, { fd, _, _ in
+        g_unix_fd_add_full(G_PRIORITY_DEFAULT, fd, clatch_io_in(), { fd, _, _ in
             var value: UInt64 = 0
             _ = read(fd, &value, MemoryLayout<UInt64>.size)
             dispatchMainQueueCallback(nil)
@@ -151,7 +151,7 @@ final class FolderWatch {
         let file = g_file_new_for_path(folder.path)
         defer { g_object_unref(file.map { GPtr($0) }) }
         var error: UnsafeMutablePointer<GError>?
-        guard let monitor = g_file_monitor_directory(file, G_FILE_MONITOR_WATCH_MOVES, nil, &error) else {
+        guard let monitor = g_file_monitor_directory(file, clatch_monitor_watch_moves(), nil, &error) else {
             g_clear_error(&error)
             return nil
         }
@@ -237,7 +237,7 @@ final class FDWatch {
             state.source = 0 // GLib removes the source when it returns G_SOURCE_REMOVE
             action()
         }
-        state.source = g_unix_fd_add_full(G_PRIORITY_DEFAULT, fd, G_IO_IN, { _, _, data in
+        state.source = g_unix_fd_add_full(G_PRIORITY_DEFAULT, fd, clatch_io_in(), { _, _, data in
             let fn = unbox(data, as: Fn.self)
             MainActor.assumeIsolated { fn() }
             return 0 // G_SOURCE_REMOVE: once is enough

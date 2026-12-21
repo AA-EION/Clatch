@@ -623,14 +623,14 @@ final class Panel {
 
     private func keyPressed(_ keyval: UInt32, _ rawState: UInt32) -> Bool {
         let state = rawState & gtk_accelerator_get_default_mod_mask().rawValue
-        let control = state & GDK_CONTROL_MASK.rawValue != 0
+        let control = state & clatch_control_mask() != 0
         if recording {
             let modifierKeys: Set<UInt32> = [0xffe1, 0xffe2, 0xffe3, 0xffe4, 0xffe7, 0xffe8, 0xffe9, 0xffea, 0xffeb, 0xffec, 0xfe03]
             if modifierKeys.contains(keyval) { return true }
             if keyval == 0xff1b && state == 0 { stopRecording(); return true }
             let lower = gdk_keyval_to_lower(keyval)
             let isFunctionKey = lower >= 0xffbe && lower <= 0xffe0
-            let meaningful = state & (GDK_CONTROL_MASK.rawValue | GDK_ALT_MASK.rawValue | GDK_SUPER_MASK.rawValue) != 0
+            let meaningful = state & (clatch_control_mask() | clatch_alt_mask() | clatch_super_mask()) != 0
             guard meaningful || isFunctionKey else {
                 recorderMessage = "Include Ctrl, Alt or Super (function keys work alone)."
                 render(force: true)

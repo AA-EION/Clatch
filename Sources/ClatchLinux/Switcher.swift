@@ -200,7 +200,7 @@ final class Switcher {
     private func keyPressed(_ keyval: UInt32, _ state: UInt32) -> Bool {
         focused = true
         commitTimer = nil
-        let shift = state & GDK_SHIFT_MASK.rawValue != 0
+        let shift = state & clatch_shift_mask() != 0
         switch keyval {
         case 0xff1b: dismiss()                                  // Escape
         case 0xff0d, 0xff8d, 0x020: commit()                    // Return, KP_Enter, space

@@ -45,7 +45,7 @@ final class Application {
     private var started = false
 
     init() {
-        app = g(adw_application_new(Desktop.appID, G_APPLICATION_HANDLES_COMMAND_LINE))
+        app = g(adw_application_new(Desktop.appID, clatch_app_handles_command_line()))
         model.app = app
         g_set_application_name("Clatch")
         onSignal(app, "startup") { [weak self] in self?.startup() }
