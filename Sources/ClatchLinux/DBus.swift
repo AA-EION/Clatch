@@ -27,7 +27,7 @@ enum DBus {
         guard let session else { return nil }
         var error: UnsafeMutablePointer<GError>?
         let reply = g_dbus_connection_call_sync(session.t(), destination, path, interface, method, parameters,
-                                                nil, G_DBUS_CALL_FLAGS_NONE, timeout, nil, &error)
+                                                nil, GDBusCallFlags(rawValue: 0), timeout, nil, &error)
         if reply == nil, let message = error.flatMap({ String(gstring: $0.pointee.message) }) {
             lastError = message
         }
@@ -45,7 +45,7 @@ enum DBus {
         typealias Fn = @MainActor (OpaquePointer?, String?) -> Void
         let box = Unmanaged.passRetained(Box(done ?? { _, _ in } as Fn)).toOpaque()
         g_dbus_connection_call(session.t(), destination, path, interface, method, parameters, nil,
-                               G_DBUS_CALL_FLAGS_NONE, timeout, nil, { source, result, data in
+                               GDBusCallFlags(rawValue: 0), timeout, nil, { source, result, data in
             let fn = Unmanaged<Box<Fn>>.fromOpaque(data!).takeRetainedValue().value
             var error: UnsafeMutablePointer<GError>?
             let reply = g_dbus_connection_call_finish(OpaquePointer(source), result, &error)
@@ -93,7 +93,7 @@ enum DBus {
         }
         let box = Unmanaged.passRetained(Box(handler as Fn)).toOpaque()
         return g_dbus_connection_signal_subscribe(session.t(), sender, interface, member, path, nil,
-                                                  G_DBUS_SIGNAL_FLAGS_NONE, callback, box) { data in
+                                                  GDBusSignalFlags(rawValue: 0), callback, box) { data in
             Unmanaged<AnyObject>.fromOpaque(data!).release()
         }
     }
