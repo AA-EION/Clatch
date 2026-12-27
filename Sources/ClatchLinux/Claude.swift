@@ -77,7 +77,7 @@ enum Claude {
             let mainName = URL(fileURLWithPath: executable ?? "").lastPathComponent
             var procs: [pid_t: Proc] = [:]
             for pid in ProcessScanner.allPids() where pid != getpid() {
-                guard let exe = ProcessScanner.executable(of: pid) else { continue }
+                guard let exe = ProcessScanner.executable(of: pid), !ProcessScanner.isBrowserHelper(exe) else { continue }
                 procs[pid] = Proc(pid: pid, parent: ProcessScanner.parent(of: pid) ?? 0, executable: exe,
                                   arguments: ProcessArguments.of(pid) ?? [])
             }

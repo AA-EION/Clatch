@@ -18,6 +18,13 @@ import Foundation
 /// macOS: `proc_listallpids`/`proc_pidpath`; Linux: `/proc/<pid>/exe`. Both
 /// work for the user's own processes without any special permission.
 public enum ProcessScanner {
+    /// Is this Claude's browser-extension helper? It is stored inside Claude, but
+    /// the browser starts it and keeps it running after Claude quits. It does not
+    /// use Claude's data folder, so Clatch neither waits for it nor ends it.
+    public static func isBrowserHelper(_ executable: String) -> Bool {
+        executable.hasSuffix("/chrome-native-host")
+    }
+
     #if os(Linux)
     public static func pids(withExecutableUnder folders: [URL]) -> [pid_t] {
         let prefixes = folders.map { $0.standardizedFileURL.resolvingSymlinksInPath().path + "/" }
@@ -25,7 +32,7 @@ public enum ProcessScanner {
         let me = getpid()
         return allPids().filter { pid in
             guard pid != me, let path = executable(of: pid) else { return false }
-            return prefixes.contains(where: { path.hasPrefix($0) })
+            return !isBrowserHelper(path) && prefixes.contains(where: { path.hasPrefix($0) })
         }
     }
 
@@ -85,7 +92,7 @@ public enum ProcessScanner {
             guard length > 0 else { continue }
             let path = String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) },
                               as: UTF8.self)
-            if prefixes.contains(where: { path.hasPrefix($0) }) {
+            if !isBrowserHelper(path), prefixes.contains(where: { path.hasPrefix($0) }) {
                 matches.append(pid)
             }
         }

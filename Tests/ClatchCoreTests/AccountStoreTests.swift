@@ -194,6 +194,26 @@ final class AccountStoreTests: XCTestCase {
         XCTAssertTrue(ProcessScanner.pids(withExecutableUnder: [root]).isEmpty)
     }
 
+    /// The browser keeps chrome-native-host running after Claude quits: a switch must not wait for it.
+    func testProcessScannerIgnoresTheBrowserHelper() throws {
+        let folder = root.appendingPathComponent("Claude.app/Helpers")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var running: [Process] = []
+        defer { running.forEach { $0.terminate() } }
+        for name in ["chrome-native-host", "claude-helper"] {
+            let copy = folder.appendingPathComponent(name)
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/bash"), to: copy)
+            let process = Process()
+            process.executableURL = copy
+            process.arguments = ["-c", "read line"] // waits on the pipe
+            process.standardInput = Pipe()
+            try process.run()
+            running.append(process)
+        }
+        XCTAssertTrue(running.allSatisfy(\.isRunning))
+        XCTAssertEqual(ProcessScanner.pids(withExecutableUnder: [folder]), [running[1].processIdentifier])
+    }
+
     // MARK: Fail-safe for a changed data layout
 
     func testLayoutCheckAcceptsNormalElectronFolder() throws {

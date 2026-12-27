@@ -9,6 +9,7 @@
 set -euo pipefail
 CLATCH=$(realpath "$1")
 CLAUDE=/usr/lib/claude-desktop/claude-desktop
+NATIVE_HOST=/usr/lib/claude-desktop/resources/chrome-native-host # a copy of sleep(1)
 [ -x "$CLAUDE" ] || { echo "install the stand-in at $CLAUDE first"; exit 1; }
 WORK=$(mktemp -d)
 export GDK_BACKEND=x11 GSK_RENDERER=cairo NO_AT_BRIDGE=1 GTK_A11Y=none
@@ -65,6 +66,12 @@ start_claude "--user-data-dir=$WORK/other"
 wait_for "the unrelated Claude" lock_pid "$WORK/other"
 other=$(lock_pid "$WORK/other")
 wait_for "its helper" pgrep -f -- "^$CLAUDE --type=utility --user-data-dir=$WORK/other"
+# The browser's helper for Claude's extension runs from Claude's folder and outlives Claude.
+native=""
+if [ -x "$NATIVE_HOST" ]; then
+    setsid "$NATIVE_HOST" 300 </dev/null >/dev/null 2>&1 &
+    native=$!
+fi
 
 start_clatch --add-account Bob
 wait_for "alice to be parked" parked alice
@@ -73,6 +80,11 @@ wait_for "Claude to reopen for Bob" lock_pid "$C"
 [ ! -e "$C/Cookies" ] || fail "Claude's folder should be fresh for the new account"
 grep -q "marking readyForQuit" "$HOME/.config/Clatch/Accounts"/*/Claude/logs/main.log || fail "Claude was not asked politely"
 alive "$other" || fail "the unrelated Claude must stay open"
+if [ -n "$native" ]; then
+    alive "$native" || fail "Clatch must leave the browser's helper alone"
+    kill "$native"
+    echo "ok 1a-: a switch does not wait for the browser's helper"
+fi
 echo "ok 1a: add account closed Claude politely, parked alice, reopened Claude"
 
 # Where there is a systemd user session, a Claude that Clatch starts runs in its own app scope, so

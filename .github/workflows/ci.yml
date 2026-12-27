@@ -300,6 +300,7 @@ jobs:
           sudo mkdir -p /usr/lib/claude-desktop
           sudo gcc -O2 -o /usr/lib/claude-desktop/claude-desktop linux/tests/stand-in-claude.c
           sudo ln -sf ../lib/claude-desktop/claude-desktop /usr/bin/claude-desktop
+          sudo install -D "$(readlink -f /bin/sleep)" /usr/lib/claude-desktop/resources/chrome-native-host
       - name: Install the package
         run: sudo apt-get install -y ./dist/Clatch-*.deb
       - name: End-to-end tests (installed package)
@@ -344,6 +345,7 @@ jobs:
           sudo mkdir -p /usr/lib/claude-desktop
           sudo gcc -O2 -o /usr/lib/claude-desktop/claude-desktop linux/tests/stand-in-claude.c
           sudo ln -sf ../lib/claude-desktop/claude-desktop /usr/bin/claude-desktop
+          sudo install -D "$(readlink -f /bin/sleep)" /usr/lib/claude-desktop/resources/chrome-native-host
       - name: Install the 22.04-built package
         run: sudo apt-get install -y ./Clatch-*.deb
       - name: End-to-end tests (installed package)
