@@ -196,7 +196,12 @@ final class AccountStoreTests: XCTestCase {
 
     /// The browser keeps chrome-native-host running after Claude quits: a switch must not wait for it.
     func testProcessScannerIgnoresTheBrowserHelper() throws {
-        let folder = root.appendingPathComponent("Claude.app/Helpers")
+        // In the caches folder: macOS's temporary folder has two names (/var and /private/var),
+        // and the scanner compares paths by name.
+        let base = try XCTUnwrap(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first)
+            .appendingPathComponent("ClatchTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let folder = base.appendingPathComponent("Claude.app/Helpers")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var running: [Process] = []
         defer { running.forEach { $0.terminate() } }
