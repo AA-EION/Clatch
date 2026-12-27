@@ -28,7 +28,8 @@ internal static class ProfileShortcuts
 
     public static string AppUserModelId(Guid id) => $"IssenSoftware.Clatch.Profile.{id:N}";
 
-    public static void Sync(IReadOnlyList<Account> accounts, bool enabled, string? claudeExe)
+    /// <summary>Returns the shortcuts that could not be deleted yet (Windows had them open); they stay on record for the next time.</summary>
+    public static List<string> Sync(IReadOnlyList<Account> accounts, bool enabled, string? claudeExe)
     {
         var record = Load();
         var wanted = new Dictionary<Guid, List<string>>();
@@ -42,9 +43,10 @@ internal static class ProfileShortcuts
         }
 
         // Remove what is no longer wanted (profile removed or renamed, or setting off).
+        var stuck = new List<(Guid Id, string Path)>();
         foreach (var (id, paths) in record)
             foreach (var path in paths.Where(p => !wanted.TryGetValue(id, out var keep) || !keep.Contains(p, StringComparer.OrdinalIgnoreCase)))
-                TryDelete(path);
+                if (!TryDelete(path)) stuck.Add((id, path));
 
         // Create or refresh the rest (refreshing also picks up a new icon or Clatch location).
         var exe = Environment.ProcessPath!;
@@ -67,7 +69,14 @@ internal static class ProfileShortcuts
             }
         }
         if (!enabled) TryDeleteFolder(StartMenuFolder);
+        foreach (var (id, path) in stuck)
+        {
+            Log.Write($"Could not delete a profile shortcut yet: {Path.GetFileName(path)}");
+            if (!wanted.TryGetValue(id, out var paths)) wanted[id] = paths = [];
+            paths.Add(path);
+        }
         Save(wanted);
+        return stuck.Select(s => s.Path).ToList();
     }
 
     public static string SafeName(string name)
@@ -98,10 +107,15 @@ internal static class ProfileShortcuts
         catch (IOException) { }
     }
 
-    private static void TryDelete(string path)
+    /// <summary>False when the shortcut is still there.</summary>
+    private static bool TryDelete(string path)
     {
-        try { if (File.Exists(path) && path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) File.Delete(path); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        try
+        {
+            if (File.Exists(path) && path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) File.Delete(path);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     private static void TryDeleteFolder(string folder)

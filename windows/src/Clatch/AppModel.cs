@@ -916,7 +916,8 @@ internal sealed class AppModel
         try
         {
             foreach (var copy in copies.Where(Directory.Exists)) Interop.Native.SendToRecycleBin(copy);
-            ProfileShortcuts.Sync([], false, Claude.Executable);
+            if (ProfileShortcuts.Sync([], false, Claude.Executable) is { Count: > 0 } stuck)
+                throw new IOException($"Windows is still using {Path.GetFileName(stuck[0])}.");
             Log.Stopped = true;
             store.Retire(Interop.Native.SendToRecycleBin);
         }

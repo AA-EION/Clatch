@@ -115,7 +115,8 @@ try {
     if ((Get-Content (Join-Path $data 'Cookies') -Raw) -ne 'bob') { throw "Bob's data should be in Claude's own folder" }
     if (Test-Path $clatch) { throw "Clatch's folder was left behind: $((Get-ChildItem $clatch -Recurse).FullName -join ', ')" }
     if (Get-ChildItem $env:LOCALAPPDATA -Directory -Filter 'Clatch-*') { throw 'a profile folder was left behind' }
-    if (Get-ChildItem $desktop -Filter 'Claude - *.lnk') { throw 'a Desktop shortcut was left behind' }
+    $links = @(Get-ChildItem $desktop -Filter 'Claude - *.lnk')
+    if ($links.Count -gt 0) { throw "Desktop shortcuts were left behind: $(($links | ForEach-Object { "$($_.Name) created $($_.CreationTime.ToString('HH:mm:ss.fff'))" }) -join ', '); now $((Get-Date).ToString('HH:mm:ss.fff'))" }
     if (Test-Path $startMenu) { throw 'the Start menu folder was left behind' }
     if (Test-Path 'HKCU:\Software\Clatch') { throw 'a registry key was left behind' }
     if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Clatch) { throw 'the startup entry was left behind' }
