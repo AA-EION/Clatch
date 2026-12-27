@@ -53,8 +53,13 @@ internal sealed class Settings
         return new Settings();
     }
 
+    /// <summary>Set once Clatch is uninstalled: saving would bring its folder back.</summary>
+    [JsonIgnore]
+    public bool IsRetired { get; set; }
+
     public void Save()
     {
+        if (IsRetired) return;
         try
         {
             Directory.CreateDirectory(Folder);

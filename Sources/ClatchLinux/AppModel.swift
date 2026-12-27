@@ -18,6 +18,8 @@ enum SwitchPhase: Equatable {
     case switching
     /// Turning side by side off: waiting for the other profiles' Claudes to close.
     case closingProfiles
+    /// Uninstalling: the desktop asks for the password to remove the package.
+    case removingPackage
 
     var isBusy: Bool { self != .idle }
 }
@@ -31,11 +33,14 @@ enum Page: Equatable {
     case confirmSideBySide
     case moveChats
     case restoreBackups
+    case uninstall
+    case uninstalled
 }
 
 enum PendingOperation: Equatable {
     case switchTo(UUID)
     case addAccount(name: String, renameCurrentTo: String?)
+    case uninstall(keep: UUID)
 }
 
 /// The app's single source of truth, on the main thread. Idle, it holds no
@@ -130,6 +135,7 @@ final class AppModel {
 
     /// Cheap checks each time the window opens.
     func windowWillOpen() {
+        if store.isRetired { return }
         notice = nil
         if !phase.isBusy {
             store.load()
@@ -142,6 +148,7 @@ final class AppModel {
     }
 
     func windowDidClose() {
+        if store.isRetired { return g_application_quit(app.t()) }
         if !phase.isBusy { page = .accounts }
     }
 
@@ -386,6 +393,7 @@ final class AppModel {
         stopPolling()
         if case .closingProfiles = phase {
             runtime.cancelClosing()
+            uninstalling = nil
             phase = .idle
             return notify()
         }
@@ -396,6 +404,7 @@ final class AppModel {
         }
         runtime.cancelClosing()
         pending = nil
+        uninstalling = nil
         phase = .idle
         if closedForUs && !claudeRunning { openActiveClaude() }
         notify()
@@ -444,7 +453,7 @@ final class AppModel {
             // A short grace period lets Chromium flush cookies and storage.
             if leftovers.isEmpty && Date().timeIntervalSince(since) > 0.3 { commit() }
             else if Int(Date().timeIntervalSince(since) * 4) % 4 == 0 { notify() }
-        case .idle, .switching, .confirmLayout, .closingProfiles:
+        case .idle, .switching, .confirmLayout, .closingProfiles, .removingPackage:
             stopPolling()
         }
     }
@@ -468,6 +477,8 @@ final class AppModel {
         phase = .switching
         notify()
         store.sharedItems = settings.shareToolSettings ? AccountStore.defaultSharedItems : []
+        // Side by side each profile has its own tool settings: the kept one keeps them.
+        if uninstalling != nil && sideBySide { store.sharedItems = [] }
         var openClaude = claudeWasRunning && settings.reopenClaude
         do {
             try store.recoverInterruptedSwitch()
@@ -478,11 +489,15 @@ final class AppModel {
                 if let renameCurrentTo, let current = store.state.activeID { try store.rename(current, to: renameCurrentTo) }
                 try store.addAccount(named: name)
                 openClaude = true
+            case .uninstall(let id):
+                if id != store.state.activeID { try store.switchTo(id) }
+                openClaude = false
             }
             errorMessage = nil
             switch operation {
             case .switchTo: Log.write("Switched: to another profile")
             case .addAccount: Log.write("Switched: to a new profile")
+            case .uninstall: Log.write("Switched: to the profile that stays")
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -493,8 +508,133 @@ final class AppModel {
         runtime.rescan()
         syncShortcuts()
         phase = .idle
+        if uninstalling != nil {
+            if errorMessage == nil { return removePackageThenCleanUp() }
+            abandonUninstall()
+        }
         if openClaude { openActiveClaude() }
         notify()
+    }
+
+    // MARK: - Uninstalling
+
+    /// An uninstall in progress.
+    private struct Uninstall {
+        let keep: UUID
+        /// Also remove the package (asks for the password). Off for `clatch --uninstall`.
+        let removePackage: Bool
+        /// Clatch closed Claude for this, so it opens it again at the end.
+        let reopen: Bool
+    }
+
+    private var uninstalling: Uninstall?
+    var isUninstalling: Bool { uninstalling != nil }
+
+    /// This Clatch is the one the installed package put in /usr/bin. Decided
+    /// once: after the package is removed, neither file is there to ask.
+    static let isPackaged = Desktop.clatchCommand == "/usr/bin/clatch"
+        && FileManager.default.fileExists(atPath: "/var/lib/dpkg/info/clatch.list")
+
+    /// Removes Clatch and leaves `keep` in Claude's own folder, as if Clatch had
+    /// never been there. Everything that can be refused comes first (Claude
+    /// closing, the password); only then is anything removed. The other profiles
+    /// go to the Trash.
+    func uninstall(keeping keep: UUID, removePackage: Bool) {
+        guard !phase.isBusy, !store.isRetired, account(keep) != nil else { return }
+        errorMessage = nil
+        page = .accounts
+        runtime.rescan()
+        finishInterruptedSwitchIfPossible()
+        guard !store.hasInterruptedSwitch else {
+            errorMessage = AccountStoreError.recoveryNeeded.localizedDescription
+            return notify()
+        }
+        // The profile already in Claude's own folder stays open, undisturbed.
+        let staysOpen = keep == state.activeID
+        uninstalling = Uninstall(keep: keep, removePackage: removePackage, reopen: !staysOpen && claudeRunning || !staysOpen && isRunning(keep))
+        Log.write("Uninstall requested; the profile that stays is \(staysOpen ? "already" : "not yet") in Claude's own folder")
+        phase = .closingProfiles
+        notify()
+        runtime.closeAll(except: staysOpen ? [keep] : []) { [weak self] in
+            guard let self, let current = self.uninstalling else { return }
+            self.phase = .idle
+            guard !staysOpen else { return self.removePackageThenCleanUp() }
+            self.begin(.uninstall(keep: keep))
+            self.claudeWasRunning = self.claudeWasRunning || current.reopen
+        }
+    }
+
+    /// The uninstall stopped before anything was removed: Clatch carries on.
+    private func abandonUninstall() {
+        guard let current = uninstalling else { return }
+        uninstalling = nil
+        phase = .idle
+        if current.reopen { openActiveClaude() }
+        notify()
+    }
+
+    private func removePackageThenCleanUp() {
+        guard let current = uninstalling else { return }
+        guard current.removePackage, Self.isPackaged else { return cleanUp() }
+        phase = .removingPackage
+        notify()
+        let pkexec = Process()
+        pkexec.executableURL = URL(fileURLWithPath: "/usr/bin/pkexec")
+        pkexec.arguments = ["/usr/bin/apt-get", "purge", "-y", "-o", "DPkg::Lock::Timeout=60", "clatch"]
+        pkexec.standardInput = FileHandle.nullDevice
+        pkexec.terminationHandler = { process in
+            let status = process.terminationStatus
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.packageRemovalEnded(status) } }
+        }
+        do { try pkexec.run() } catch { packageRemovalEnded(127) }
+    }
+
+    private func packageRemovalEnded(_ status: Int32) {
+        Log.write("Removing the package ended with status \(status)")
+        guard status != 0 else { return cleanUp() }
+        errorMessage = status == 126
+            ? "Clatch was not uninstalled: the password dialog was closed. Your profiles are all still here."
+            : "Clatch was not uninstalled: its package could not be removed (code \(status)). Your profiles are all still here. "
+              + "You can run “clatch --uninstall” with the profile's name in a terminal, then “sudo apt purge clatch”."
+        abandonUninstall()
+        requestPanel?()
+    }
+
+    /// The point of no return: Clatch's own files and its marks on the desktop.
+    private func cleanUp() {
+        guard let current = uninstalling else { return }
+        do {
+            try store.retire()
+        } catch {
+            errorMessage = "Clatch's folder could not be moved to the Trash: \(error.localizedDescription) It is at \(store.paths.clatchRoot.path)."
+            Log.write("Uninstall: \(error.localizedDescription)")
+            abandonUninstall()
+            requestPanel?()
+            return
+        }
+        Settings.isRetired = true
+        ProfileShortcuts.sync(accounts: [], enabled: false)
+        shortcut.set(nil)
+        if GnomeShortcut.isAvailable { GnomeShortcut.remove() }
+        GnomeShortcut.forgetPortalGrant(appID: Desktop.appID)
+        try? StartAtLogin.setEnabled(false)
+        router.disable(restoring: settings.claudeLinkHandlerBackup)
+        LinkRouter.forgetClatch()
+        Log.write("Uninstalled; Clatch's folder is in the Trash")
+        for folder in [ProfileIcons.folder.deletingLastPathComponent(), Log.fileURL.deletingLastPathComponent()] {
+            try? FileManager.default.removeItem(at: folder)
+        }
+        if current.reopen { try? Claude.start(dataFolder: nil, newInstance: true) }
+        uninstalling = nil
+        phase = .idle
+        if current.removePackage {
+            page = .uninstalled
+            requestPanel?()
+            notify()
+        } else {
+            // A moment for the desktop to take the last D-Bus messages.
+            after(0.5) { [weak self] in if let self { g_application_quit(self.app.t()) } }
+        }
     }
 
     // MARK: - Modes

@@ -21,12 +21,13 @@ internal enum Phase
     ClosingProfiles,
 }
 
-internal enum Page { Accounts, AddAccount, EditProfile, ConfirmRemove, Settings, ConfirmSideBySide, MoveChats, RestoreBackups }
+internal enum Page { Accounts, AddAccount, EditProfile, ConfirmRemove, Settings, ConfirmSideBySide, MoveChats, RestoreBackups, Uninstall }
 
 internal abstract record PendingOperation
 {
     public sealed record SwitchTo(Guid Id) : PendingOperation;
     public sealed record AddAccount(string Name, string? RenameCurrentTo) : PendingOperation;
+    public sealed record Uninstall(Guid Keep) : PendingOperation;
 }
 
 /// <summary>
@@ -167,6 +168,7 @@ internal sealed class AppModel
 
     public void PanelWillOpen()
     {
+        if (store.IsRetired) return;
         Notice = null;
         CheckForUpdates();
         if (Phase != Phase.Idle) return;
@@ -345,6 +347,14 @@ internal sealed class AppModel
                     var name = i + 1 < args.Length ? args[i + 1] : "";
                     Log.Write($"Command line: add account \"{name}\"");
                     AddAccount(name, null);
+                    return;
+                case "--uninstall":
+                    store.Load();
+                    var wanted = i + 1 < args.Length ? args[i + 1] : "";
+                    var matches = State.Accounts.Where(a => a.Name == wanted || a.Id.ToString("D").Equals(wanted, StringComparison.OrdinalIgnoreCase)).ToList();
+                    if (matches.Count == 1) { Uninstall(matches[0].Id); return; }
+                    ErrorMessage = "Nothing was uninstalled: --uninstall needs the name of the profile to keep in Claude.";
+                    PanelRequested?.Invoke();
                     return;
                 case "--switch-next":
                     Log.Write("Command line: switch to next account");
@@ -611,6 +621,7 @@ internal sealed class AppModel
     {
         PendingOperation.SwitchTo s => $"switch to {State.Accounts.FirstOrDefault(a => a.Id == s.Id)?.Name ?? s.Id.ToString()}",
         PendingOperation.AddAccount a => $"add account \"{a.Name}\"",
+        PendingOperation.Uninstall => "uninstall",
         _ => operation.ToString(),
     };
 
@@ -692,11 +703,13 @@ internal sealed class AppModel
         if (Phase == Phase.ClosingProfiles)
         {
             Runtime.CancelClosing();
+            uninstalling = null;
             SetPhase(Phase.Idle);
             return;
         }
         var reopen = claudeWasRunning && Phase is Phase.WaitingForHelpers or Phase.ConfirmLayout;
         Pending = null;
+        uninstalling = null;
         QuitDeclined = false;
         SetPhase(Phase.Idle);
         if (reopen && !Claude.IsRunning && State.Active is { } active) _ = Launch(active);
@@ -785,7 +798,8 @@ internal sealed class AppModel
         }
 
         SetPhase(Phase.Switching);
-        store.SharedItems = SharedItems;
+        // Side by side each profile has its own tool settings: when uninstalling, the kept one keeps them.
+        store.SharedItems = uninstalling is not null && SideBySide ? [] : SharedItems;
         var openClaude = claudeWasRunning && Settings.ReopenClaude;
         try
         {
@@ -800,6 +814,10 @@ internal sealed class AppModel
                     if (a.RenameCurrentTo is { } rename && State.ActiveId is { } current) store.Rename(current, rename);
                     store.AddAccount(a.Name);
                     openClaude = true; // Claude opens fresh and asks for a sign-in.
+                    break;
+                case PendingOperation.Uninstall u:
+                    if (u.Keep != store.State.ActiveId) store.SwitchTo(u.Keep);
+                    openClaude = false;
                     break;
             }
             ErrorMessage = null;
@@ -832,9 +850,125 @@ internal sealed class AppModel
         Pending = null;
         LayoutProblems = [];
         Runtime.Rescan();
+        if (uninstalling is not null)
+        {
+            if (ErrorMessage is null) { CleanUp(0); return; }
+            uninstalling = null;
+        }
         SyncShortcuts();
         if (openClaude && State.Active is { } nowActive) _ = Launch(nowActive);
         SetPhase(Phase.Idle);
+    }
+
+    // ---- Uninstalling ---------------------------------------------------------
+
+    /// <summary>The uninstall in progress. Reopen: Clatch closed Claude for it, so it opens it again at the end.</summary>
+    private (Guid Keep, bool Reopen)? uninstalling;
+    public bool IsUninstalling => uninstalling is not null;
+
+    /// <summary>
+    /// Removes Clatch and leaves <paramref name="keep"/> in Claude's own folder, as if
+    /// Clatch had never been there. Claude closing, which the user can refuse, comes
+    /// first; only then is anything removed. The other profiles go to the Recycle Bin.
+    /// </summary>
+    public void Uninstall(Guid keep)
+    {
+        if (IsBusy || store.IsRetired || Account(keep) is null) return;
+        ErrorMessage = null;
+        Page = Page.Accounts;
+        RefreshClaude("uninstall requested");
+        Runtime.Rescan();
+        FinishInterruptedSwitchIfPossible();
+        if (store.HasInterruptedSwitch)
+        {
+            ErrorMessage = "An earlier switch did not finish. Quit Claude so Clatch can complete it.";
+            Notify();
+            return;
+        }
+        // The profile already in Claude's own folder stays open, undisturbed.
+        var staysOpen = keep == State.ActiveId;
+        var reopen = !staysOpen && Claude.IsRunning;
+        uninstalling = (keep, reopen);
+        Log.Write("Uninstall requested");
+        SetPhase(Phase.ClosingProfiles);
+        Guid[] open = staysOpen ? [keep] : [];
+        Runtime.CloseAll(open, () =>
+        {
+            if (uninstalling is null) return;
+            if (staysOpen) { CleanUp(0); return; }
+            SetPhase(Phase.Idle);
+            Begin(new PendingOperation.Uninstall(keep));
+            claudeWasRunning |= reopen;
+        });
+    }
+
+    /// <summary>The point of no return: the other profiles, Clatch's own files and its marks on Windows.</summary>
+    private void CleanUp(int attempt)
+    {
+        if (uninstalling is not { } current) return;
+        if (Phase != Phase.Switching) SetPhase(Phase.Switching);
+        // The Store version of Claude keeps part of a profile's files in a private copy of its folder.
+        var copies = Claude.IsPackaged && Claude.PackageFolder is { } package
+            ? State.Accounts.Where(a => a.Id != State.ActiveId)
+                .Select(a => Path.Combine(package, "LocalCache", "Local", Path.GetFileName(store.Paths.Stash(a.Id)))).ToList()
+            : [];
+        try
+        {
+            foreach (var copy in copies.Where(Directory.Exists)) Interop.Native.SendToRecycleBin(copy);
+            ProfileShortcuts.Sync([], false, Claude.Executable);
+            Log.Stopped = true;
+            store.Retire(Interop.Native.SendToRecycleBin);
+        }
+        catch (Exception e)
+        {
+            Log.Stopped = false;
+            if (attempt < 20)
+            {
+                // Something (often Windows itself, right after Claude exits) still holds a file.
+                var retry = dispatcher.CreateTimer();
+                retry.Interval = TimeSpan.FromMilliseconds(500);
+                retry.IsRepeating = false;
+                retry.Tick += (_, _) => CleanUp(attempt + 1);
+                retry.Start();
+                return;
+            }
+            Log.Error("uninstalling", e);
+            ErrorMessage = $"Clatch was not uninstalled: some of its files are still in use. {e.Message}";
+            uninstalling = null;
+            SyncShortcuts();
+            SetPhase(Phase.Idle);
+            if (current.Reopen && State.Active is { } active) _ = Launch(active);
+            PanelRequested?.Invoke();
+            return;
+        }
+        Settings.IsRetired = true;
+        RegisterHotKey?.Invoke(null);
+        try { Router.Forget(); } catch (Exception) { }
+        try { StartAtLogin.Set(false); } catch (Exception) { }
+        if (current.Reopen) _ = Claude.OpenAsync();
+        RunUninstallerAfterExit();
+        var quit = dispatcher.CreateTimer();
+        quit.Interval = TimeSpan.FromSeconds(1.5); // lets Claude start
+        quit.IsRepeating = false;
+        quit.Tick += (_, _) => App.Quit();
+        quit.Start();
+    }
+
+    /// <summary>
+    /// Clatch.exe cannot be deleted while it runs: a hidden PowerShell waits for this
+    /// process to end, then starts the uninstaller Setup put next to it. A copy that
+    /// was not installed with Setup has none, and stays where it is.
+    /// </summary>
+    private static void RunUninstallerAfterExit()
+    {
+        var uninstaller = Path.Combine(AppContext.BaseDirectory, "unins000.exe");
+        if (!File.Exists(uninstaller)) return;
+        var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath() };
+        foreach (var argument in (string[])["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
+                     $"Wait-Process -Id {Environment.ProcessId} -ErrorAction SilentlyContinue; Start-Process -FilePath '{uninstaller.Replace("'", "''")}' -ArgumentList '/SILENT'"])
+            start.ArgumentList.Add(argument);
+        try { using var _ = Process.Start(start); }
+        catch (Exception e) { Debug.WriteLine(e); }
     }
 
     // ---- Settings -------------------------------------------------------------

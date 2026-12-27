@@ -46,6 +46,8 @@ public final class AccountStore {
     public private(set) var state: AccountsState
 
     private let fileManager: FileManager
+    /// Clatch's folder went to the Trash (uninstalling): nothing is written any more.
+    public private(set) var isRetired = false
 
     public static let defaultSharedItems = ["claude_desktop_config.json"]
 
@@ -77,6 +79,7 @@ public final class AccountStore {
     }
 
     public func save() throws {
+        guard !isRetired else { return } // uninstalled: do not bring the folder back
         try fileManager.createDirectory(at: paths.clatchRoot, withIntermediateDirectories: true)
         let data = try Self.encoder.encode(state)
         #if os(Linux)
@@ -298,6 +301,30 @@ public final class AccountStore {
         }
         try save()
         try? fileManager.removeItem(at: paths.journalFile)
+    }
+
+    // MARK: - Uninstalling
+
+    /// The last step of uninstalling: moves Clatch's whole folder (the parked
+    /// profiles, backups, account list, settings) to the Trash in one piece, so
+    /// putting that folder back undoes it. The active profile is in Claude's own
+    /// folder and is not touched. From then on this store writes nothing.
+    public func retire(moveToTrash: ((URL) throws -> Void)? = nil) throws {
+        guard !hasInterruptedSwitch else { throw AccountStoreError.recoveryNeeded }
+        if exists(paths.clatchRoot) {
+            if let moveToTrash {
+                try moveToTrash(paths.clatchRoot)
+            } else {
+                #if os(macOS)
+                try fileManager.trashItem(at: paths.clatchRoot, resultingItemURL: nil)
+                #elseif os(Linux)
+                try Trash.move(paths.clatchRoot, fileManager: fileManager)
+                #else
+                try fileManager.removeItem(at: paths.clatchRoot)
+                #endif
+            }
+        }
+        isRetired = true
     }
 
     private func exists(_ url: URL) -> Bool {

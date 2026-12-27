@@ -102,6 +102,30 @@ try {
     $own = Claudes | Where-Object { $_.CommandLine -notmatch '--user-data-dir' }
     if (-not $own) { throw "the first profile's Claude should run on Claude's own folder (no --user-data-dir)" }
     'step 3 ok: the first profile started again on Claude''s own folder'
+
+    # 4. Uninstall, keeping Bob: his data moves into Claude's own folder and nothing of Clatch stays.
+    $bobFolder = $profileFolder[0].FullName
+    Set-Content (Join-Path $bobFolder 'Cookies') 'bob' -NoNewline
+    Set-Content (Join-Path $bobFolder 'Local State') '{}'
+    Set-Content (Join-Path $bobFolder 'config.json') '{}'
+    $uninstaller = Join-Path (Split-Path $Exe) 'unins000.exe'
+    $installed = Test-Path $uninstaller
+    Start-Process $Exe -ArgumentList '--uninstall', 'Bob' | Out-Null
+    Wait-Until { -not (Get-Process Clatch -ErrorAction SilentlyContinue) } 'Clatch to uninstall itself and end'
+    if ((Get-Content (Join-Path $data 'Cookies') -Raw) -ne 'bob') { throw "Bob's data should be in Claude's own folder" }
+    if (Test-Path $clatch) { throw "Clatch's folder was left behind: $((Get-ChildItem $clatch -Recurse).FullName -join ', ')" }
+    if (Get-ChildItem $env:LOCALAPPDATA -Directory -Filter 'Clatch-*') { throw 'a profile folder was left behind' }
+    if (Get-ChildItem $desktop -Filter 'Claude - *.lnk') { throw 'a Desktop shortcut was left behind' }
+    if (Test-Path $startMenu) { throw 'the Start menu folder was left behind' }
+    if (Test-Path 'HKCU:\Software\Clatch') { throw 'a registry key was left behind' }
+    if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Clatch) { throw 'the startup entry was left behind' }
+    Wait-Until { (Claudes).Count -eq 1 } 'Claude to reopen with the kept profile'
+    if ((Claudes)[0].CommandLine -match '--user-data-dir') { throw 'Claude must reopen the ordinary way' }
+    if ($installed) {
+        Wait-Until { -not (Test-Path $Exe) -and -not (Test-Path $uninstaller) } 'the uninstaller to remove the app'
+        'step 4a ok: the installed app removed itself'
+    }
+    'step 4 ok: uninstalling leaves the chosen profile in Claude and nothing of Clatch'
     'side by side test passed'
 }
 finally {

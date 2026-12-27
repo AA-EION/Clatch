@@ -188,6 +188,7 @@ internal sealed class FlyoutWindow : Window
             case Page.ConfirmSideBySide: RenderConfirmSideBySide(); break;
             case Page.MoveChats: RenderMoveChats(); break;
             case Page.RestoreBackups: RenderRestoreBackups(); break;
+            case Page.Uninstall: RenderUninstall(); break;
             default: RenderAccounts(); break;
         }
         if (focused is not null && drafts.ContainsValue(focused))
@@ -446,6 +447,8 @@ internal sealed class FlyoutWindow : Window
             {
                 Phase.WaitingForClaude => "Waiting for Claude to close…",
                 Phase.WaitingForHelpers => "Waiting for Claude to finish…",
+                Phase.ClosingProfiles when model.IsUninstalling => "Closing Claude…",
+                Phase.Switching when model.IsUninstalling => "Removing Clatch…",
                 Phase.ClosingProfiles => "Closing the other profiles…",
                 _ => "Switching…",
             },
@@ -459,6 +462,9 @@ internal sealed class FlyoutWindow : Window
                 "If Claude asks whether to close (for example while a session is running), confirm there. If you say no, nothing changes.",
             Phase.WaitingForHelpers =>
                 "Claude is closed; its background processes are still exiting. Windows can only switch once they are done.",
+            Phase.ClosingProfiles when model.IsUninstalling =>
+                "Before it is removed, Clatch asks the Claudes that have to close to do so. If one asks you first, confirm there. Nothing has been removed yet.",
+            Phase.Switching when model.IsUninstalling => "Clatch closes by itself when it is done.",
             Phase.ClosingProfiles =>
                 "Going back to one at a time: Clatch asks every other profile's Claude to close. If one asks you first, confirm there. Their sign-ins are kept and backed up.",
             _ => "Claude will reopen with the other account.",
@@ -646,6 +652,43 @@ internal sealed class FlyoutWindow : Window
                    + (model.Settings.ProfileShortcuts ? " Its shortcuts are removed too." : ""),
         });
         root.Children.Add(Buttons(("Cancel", () => model.ShowPage(Page.Accounts), false), ("Move to Recycle Bin", () => model.Remove(id), true)));
+    }
+
+    private void RenderUninstall()
+    {
+        root.Children.Add(PageHeader("Uninstall Clatch", Page.Settings));
+        var accounts = model.State.Accounts;
+        var keep = model.PageAccount ?? model.State.ActiveId ?? accounts[0].Id;
+        root.Children.Add(new TextBlock { Text = "Which profile stays in Claude?", FontWeight = FontWeights.SemiBold });
+        var choices = new StackPanel();
+        foreach (var account in accounts)
+        {
+            var id = account.Id;
+            var choice = new RadioButton
+            {
+                Content = account.Name + (id == model.State.ActiveId ? " (in Claude's own folder now)" : ""),
+                IsChecked = id == keep, GroupName = "keep",
+            };
+            choice.Click += (_, _) => model.ShowPage(Page.Uninstall, id);
+            choices.Children.Add(choice);
+        }
+        root.Children.Add(choices);
+
+        var kept = model.Account(keep);
+        var others = accounts.Count - 1;
+        var points = new StackPanel { Spacing = 6 };
+        void Add(string text) => points.Children.Add(new TextBlock { Text = "• " + text, TextWrapping = TextWrapping.Wrap });
+        Add($"“{kept?.Name}” stays signed in, and Claude works as if Clatch had never been installed.");
+        if (keep != model.State.ActiveId) Add("Claude closes while Clatch puts this profile in Claude's own folder.");
+        if (others > 0)
+            Add((others == 1 ? "The other profile goes" : $"The other {others} profiles go")
+                + " to the Recycle Bin. Windows deletes folders that are too big for it right away.");
+        Add("Clatch's settings, backups, shortcuts, startup entry and log are removed, then Clatch itself.");
+        if (kept is not null && (kept.Environment.Count > 0 || kept.Arguments.Count > 0))
+            Add("The environment variables and launch flags you set for this profile no longer apply.");
+        root.Children.Add(Card(points, new Thickness(12), 8, Color.FromArgb(255, 247, 150, 70)));
+        root.Children.Add(Buttons(("Cancel", () => model.ShowPage(Page.Settings), false),
+                                  ("Uninstall Clatch", () => model.Uninstall(keep), true)));
     }
 
     private void RenderConfirmSideBySide()
@@ -879,6 +922,7 @@ internal sealed class FlyoutWindow : Window
                                        model.Claude.IsInstalled && !model.IsBusy));
         actions.Children.Add(ActionRow("Open Log", "", model.OpenLog));
         actions.Children.Add(ActionRow("Clatch on GitHub", "", () => AppModel.OpenUri(AppModel.ProjectUri)));
+        actions.Children.Add(ActionRow("Uninstall Clatch…", "\uE74D", () => model.ShowPage(Page.Uninstall), !model.IsBusy));
         root.Children.Add(actions);
 
         // What Clatch detected, so a wrong guess is visible at a glance.

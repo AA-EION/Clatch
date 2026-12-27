@@ -12,9 +12,21 @@ enum Log {
 
     private static let queue = DispatchQueue(label: "clatch.log")
 
+    /// Set (on the queue) once the log was removed for good.
+    nonisolated(unsafe) private static var removed = false
+
+    /// Uninstalling: deletes the log folder; nothing is written afterwards.
+    static func remove() {
+        queue.sync {
+            removed = true
+            try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent())
+        }
+    }
+
     static func write(_ message: String) {
         let line = "\(timestamp()) \(message)\n"
         queue.async {
+            guard !removed else { return }
             let fm = FileManager.default
             try? fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             if let size = (try? fm.attributesOfItem(atPath: fileURL.path))?[.size] as? Int, size > 256 * 1024 {

@@ -27,6 +27,9 @@ if arguments.contains("--help") || arguments.contains("-h") {
       --add-account [name] Add an account
       --open-link <url>    Handle a claude:// link
       --settings           Open Clatch's settings
+      --uninstall <name>   Remove Clatch's settings and data, leaving this profile (its
+                           name or id) in Claude; the others go to the Trash. Then
+                           remove the package: sudo apt purge clatch
       --quit               Quit the running Clatch
       --version            Print the version
     """)
@@ -144,6 +147,17 @@ final class Application {
             case "--settings":
                 model.show(.settings)
                 panel.present(token: model.activationToken)
+                return
+            case "--uninstall":
+                model.store.load()
+                let accounts = model.store.state.accounts
+                let matches = accounts.filter { $0.id.uuidString.lowercased() == next?.lowercased() || $0.name == next }
+                if matches.count == 1 {
+                    model.uninstall(keeping: matches[0].id, removePackage: false)
+                } else {
+                    model.errorMessage = "Nothing was uninstalled: --uninstall needs the name of the profile to keep in Claude."
+                    panel.present(token: model.activationToken)
+                }
                 return
             case "--quit":
                 g_application_quit(app.t())

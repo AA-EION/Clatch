@@ -103,6 +103,16 @@ final class LinkRouter {
         Log.write("claude:// links go to Claude again")
     }
 
+    /// Uninstalling: removes every mention of Clatch from the user's mimeapps.list.
+    static func forgetClatch() {
+        let file = ClatchPaths.configHome.appendingPathComponent("mimeapps.list").resolvingSymlinksInPath()
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return }
+        let cleaned = LinuxClaude.removing(desktopEntry: Desktop.desktopEntry, fromMimeapps: text)
+        guard cleaned != text else { return }
+        do { try SafeFile.write(Data(cleaned.utf8), to: file, permissions: 0o644) }
+        catch { Log.write("Could not clean mimeapps.list: \(error.localizedDescription)") }
+    }
+
     private func handlerMayHaveChanged() {
         // Let the writer finish (it rewrites the whole file), then look.
         settleTimer = GTimer(0.4, repeats: false) { [weak self] in

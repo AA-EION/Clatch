@@ -242,6 +242,28 @@ enum GnomeShortcut {
         g_settings_sync()
     }
 
+    /// Forgets what GNOME (48 and later) stored when it granted Clatch's shortcut
+    /// through the portal, so Settings › Apps no longer lists it.
+    static func forgetPortalGrant(appID: String) {
+        let listSchema = "org.gnome.settings-daemon.global-shortcuts", appSchema = listSchema + ".application"
+        guard let source = g_settings_schema_source_get_default() else { return }
+        for (schema, key) in [(listSchema, "applications"), (appSchema, "shortcuts")] {
+            guard let found = g_settings_schema_source_lookup(source, schema, 1) else { return }
+            defer { g_settings_schema_unref(found) }
+            guard g_settings_schema_has_key(found, key) != 0 else { return }
+        }
+        guard let list = g_settings_new(listSchema) else { return }
+        defer { g_object_unref(g(list)) }
+        let apps = strv(list, "applications")
+        guard apps.contains(appID) else { return }
+        setStrv(list, "applications", apps.filter { $0 != appID })
+        if let entry = g_settings_new_with_path(appSchema, "/org/gnome/settings-daemon/global-shortcuts/\(appID)/") {
+            g_settings_reset(entry, "shortcuts")
+            g_object_unref(g(entry))
+        }
+        g_settings_sync()
+    }
+
     private static func strv(_ settings: UnsafeMutablePointer<GSettings>, _ key: String) -> [String] {
         guard let values = g_settings_get_strv(settings, key) else { return [] }
         defer { g_strfreev(values) }

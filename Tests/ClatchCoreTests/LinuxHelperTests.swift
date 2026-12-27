@@ -108,6 +108,32 @@ final class LinuxHelperTests: XCTestCase {
         XCTAssertTrue(info.hasPrefix("[Trash Info]\nPath=\(root.standardizedFileURL.path)/Profile\nDeletionDate="))
     }
 
+    func testRemovesClatchFromMimeapps() {
+        let text = """
+        # mine
+        [Default Applications]
+        text/html=firefox.desktop
+        x-scheme-handler/claude=com.issensoftware.Clatch.desktop
+
+        [Added Associations]
+        x-scheme-handler/claude=com.issensoftware.Clatch.desktop;com.anthropic.Claude.desktop;
+        image/png=org.gnome.Loupe.desktop;
+
+        """
+        XCTAssertEqual(LinuxClaude.removing(desktopEntry: "com.issensoftware.Clatch.desktop", fromMimeapps: text), """
+        # mine
+        [Default Applications]
+        text/html=firefox.desktop
+
+        [Added Associations]
+        x-scheme-handler/claude=com.anthropic.Claude.desktop;
+        image/png=org.gnome.Loupe.desktop;
+
+        """)
+        let untouched = "[Default Applications]\ntext/html=firefox.desktop"
+        XCTAssertEqual(LinuxClaude.removing(desktopEntry: "com.issensoftware.Clatch.desktop", fromMimeapps: untouched), untouched)
+    }
+
     /// Chromium's children join their whole command line into one string (measured on Claude 20.3155.1).
     func testReadsTheRewrittenCommandLineOfClaudesHelpers() {
         let exe = "/usr/lib/claude-desktop/claude-desktop"

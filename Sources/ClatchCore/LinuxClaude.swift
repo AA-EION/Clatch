@@ -137,6 +137,18 @@ public enum LinuxClaude {
         return nil
     }
 
+    /// The text of a mimeapps.list without any mention of a desktop entry
+    /// (uninstalling). Everything else stays exactly as it was.
+    public static func removing(desktopEntry id: String, fromMimeapps text: String) -> String {
+        text.components(separatedBy: "\n").compactMap { line -> String? in
+            guard !line.hasPrefix("["), !line.hasPrefix("#"), let equals = line.firstIndex(of: "=") else { return line }
+            let entries = line[line.index(after: equals)...].split(separator: ";").map(String.init)
+            guard entries.contains(where: { $0.trimmingCharacters(in: .whitespaces) == id }) else { return line }
+            let kept = entries.filter { $0.trimmingCharacters(in: .whitespaces) != id && !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            return kept.isEmpty ? nil : line[...equals] + kept.joined(separator: ";") + ";"
+        }.joined(separator: "\n")
+    }
+
     // MARK: - Desktop entries
 
     /// Escapes a value for a .desktop file (spec: \s \n \t \r \\).

@@ -181,7 +181,46 @@ own=$(lock_pid "$C")
 grep -qa -- "--user-data-dir" "/proc/$own/cmdline" && fail "the active profile must run on Claude's own folder"
 echo "ok 2c: the first profile started again on Claude's own folder"
 
-"$CLATCH" --quit; sleep 0.5
+# Uninstalling: Bob stays in Claude, everything else of Clatch goes.
+clatch_gone() { gone "^$CLATCH"; }
+nothing_left() {
+    for f in "$HOME/.config/Clatch" "$HOME/.local/share/Clatch" "$HOME/.local/state/Clatch" \
+             "$HOME/.config/autostart/com.issensoftware.Clatch.desktop"; do
+        [ ! -e "$f" ] || fail "left behind: $f"
+    done
+    [ -z "$(find "$HOME/.local/share/applications" -name 'clatch-profile-*' 2>/dev/null)" ] || fail "a profile launcher was left behind"
+    ! grep -qs "Clatch" "$HOME/.config/mimeapps.list" || fail "mimeapps.list still mentions Clatch"
+}
+"$CLATCH" --uninstall Nobody; sleep 1
+[ -d "$HOME/.config/Clatch" ] || fail "an unknown profile name must not uninstall anything"
+printf bob > "$bobdir/Cookies"
+mkdir -p "$HOME/.config/autostart"
+touch "$HOME/.config/autostart/com.issensoftware.Clatch.desktop"
+printf '[Default Applications]\nx-scheme-handler/claude=com.issensoftware.Clatch.desktop\ntext/plain=editor.desktop\n' > "$HOME/.config/mimeapps.list"
+"$CLATCH" --uninstall Bob
+wait_for "Clatch to end" clatch_gone
+[ "$(cat "$C/Cookies")" = bob ] || fail "Bob's data should be in Claude's own folder"
+nothing_left
+grep -q "text/plain=editor.desktop" "$HOME/.config/mimeapps.list" || fail "the user's other default apps must stay"
+grep -rqx alice "$HOME/.local/share/Trash/files/Clatch/Accounts"/*/Claude/Cookies || fail "the other profile should be in the Trash"
+wait_for "Claude to reopen" lock_pid "$C"
+grep -qa -- "--user-data-dir" "/proc/$(lock_pid "$C")/cmdline" && fail "Claude must reopen the ordinary way"
+[ "$(mains | wc -l)" -eq 1 ] || fail "only the kept profile's Claude should be open"
+echo "ok 2d: uninstalling leaves the chosen profile in Claude and nothing of Clatch"
+
+# The profile that is in Claude already: its open Claude is not even closed.
+new_home stay
+C="$HOME/.config/Claude"
+start_claude
+wait_for "the stand-in Claude" lock_pid "$C"
+first=$(lock_pid "$C")
+start_clatch --background
+wait_for "Clatch to start" test -s "$HOME/.config/Clatch/accounts.json"
+"$CLATCH" --uninstall "Account 1"
+wait_for "Clatch to end" clatch_gone
+alive "$first" && [ "$(cat "$C/Cookies")" = alice ] || fail "the kept profile's Claude must be left alone"
+nothing_left
+echo "ok 2e: a kept profile that is in Claude already is not disturbed"
 
 # ---- 3. Sign-in routing (needs Clatch's desktop entry: the installed package) ----------
 if [ -f /usr/share/applications/com.issensoftware.Clatch.desktop ]; then

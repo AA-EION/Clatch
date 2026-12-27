@@ -28,6 +28,8 @@ struct PanelView: View {
                 MoveChatsPage(model: model)
             case .restoreBackups:
                 RestoreBackupsPage(model: model)
+            case .uninstall:
+                UninstallPage(model: model)
             }
         }
         .padding(Design.padding)
@@ -284,6 +286,7 @@ struct SwitchProgressCard: View {
         case .waitingForClaude: return "Waiting for Claude to quit…"
         case .waitingForHelpers: return "Waiting for Claude to finish…"
         case .switching: return "Switching…"
+        case .closingProfiles where model.isUninstalling: return "Closing Claude…"
         case .closingProfiles(let remaining): return "Closing \(remaining) profile\(remaining == 1 ? "" : "s")…"
         case .idle, .confirmLayout: return ""
         }
@@ -295,6 +298,8 @@ struct SwitchProgressCard: View {
             return "If Claude asks whether to quit (for example while a session is running), choose Quit there. If you chose Cancel, nothing has changed: ask again or cancel here."
         case .waitingForHelpers:
             return "Claude is closed; its background processes are still exiting. Clatch switches as soon as they are done."
+        case .closingProfiles where model.isUninstalling:
+            return "Before it is removed, Clatch asks the Claudes that have to quit to do so. If one asks you first, confirm there. Nothing has been removed yet."
         case .closingProfiles:
             return "To go back to one account at a time, the other profiles' Claudes close first. Their sign-ins are kept (and backed up): nothing has to be signed in again."
         case .switching, .idle, .confirmLayout:

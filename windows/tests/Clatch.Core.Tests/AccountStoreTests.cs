@@ -52,6 +52,42 @@ public sealed class AccountStoreTests : IDisposable
     }
 
     [Fact]
+    public void RetiringLeavesOnlyTheChosenProfileInClaude()
+    {
+        WriteLive("alice");
+        var store = new AccountStore(paths, []);
+        var alice = store.State.ActiveId!.Value;
+        var bob = store.AddAccount("Bob");
+        WriteLive("bob");
+        store.SwitchTo(alice);
+        store.SwitchTo(bob.Id);
+        var binned = new List<string>();
+        store.Retire(folder => { binned.Add(folder); Directory.Delete(folder, recursive: true); });
+
+        Assert.Equal("bob", LiveMarker());
+        Assert.Contains(paths.Stash(alice), binned);
+        Assert.DoesNotContain(paths.ClaudeData, binned);
+        Assert.False(Directory.Exists(paths.ClatchRoot));
+        // Nothing brings Clatch's folder back.
+        store.MarkUsed(bob.Id);
+        store.Load();
+        store.Save();
+        Assert.False(Directory.Exists(paths.ClatchRoot));
+    }
+
+    [Fact]
+    public void RetiringCanBeRetriedWhenAFolderIsInUse()
+    {
+        WriteLive("alice");
+        var store = new AccountStore(paths, []);
+        Assert.Throws<IOException>(() => store.Retire(_ => throw new IOException("in use")));
+        Assert.False(store.IsRetired);
+        store.Retire();
+        Assert.True(store.IsRetired);
+        Assert.Equal("alice", LiveMarker());
+    }
+
+    [Fact]
     public void AddAccountParksDataAndLeavesClaudeEmpty()
     {
         WriteLive("alice");

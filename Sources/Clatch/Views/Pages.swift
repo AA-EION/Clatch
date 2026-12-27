@@ -401,6 +401,66 @@ struct RestoreBackupsPage: View {
     }
 }
 
+// MARK: - Uninstall
+
+struct UninstallPage: View {
+    @ObservedObject var model: AppModel
+    @State private var keep: UUID?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PageHeader(title: "Uninstall Clatch") { model.page = .settings }
+
+            Text("Which profile stays in Claude?").font(.system(size: 13, weight: .medium))
+            Picker("", selection: $keep) {
+                ForEach(model.state.accounts) { account in
+                    Text(account.name + (account.id == model.state.activeID ? " (in Claude's own folder now)" : ""))
+                        .tag(Optional(account.id))
+                }
+            }
+            .pickerStyle(RadioGroupPickerStyle())
+            .labelsHidden()
+
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(points, id: \.self) { point in
+                    Text("• " + point).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.callout)
+            .padding(12)
+            .glassSurface(tint: .orange)
+
+            HStack {
+                Button("Cancel") { model.page = .settings }
+                    .secondaryButton()
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Uninstall Clatch") { if let keep { model.uninstall(keeping: keep) } }
+                    .primaryButton()
+                    .disabled(keep == nil || model.phase.isBusy)
+            }
+        }
+        .onAppear { keep = model.state.activeID ?? model.state.accounts.first?.id }
+    }
+
+    private var points: [String] {
+        let kept = keep.flatMap(model.account)
+        let others = model.state.accounts.count - 1
+        var points = ["“\(kept?.name ?? "This profile")” stays signed in, and Claude works as if Clatch had never been installed."]
+        if keep != model.state.activeID { points.append("Claude quits while Clatch puts this profile in Claude's own folder.") }
+        if others == 1 {
+            points.append("The other profile goes to the Trash. Empty the Trash to delete it for good; until then you can still get it back.")
+        } else if others > 1 {
+            points.append("The other \(others) profiles go to the Trash. Empty the Trash to delete them for good; until then you can still get them back.")
+        }
+        points.append("Clatch's settings, backups, launchers, login item and logs are removed, then Clatch itself.")
+        if let kept, !kept.environment.isEmpty || !kept.arguments.isEmpty {
+            points.append("The environment variables and launch flags you set for this profile no longer apply.")
+        }
+        return points
+    }
+}
+
 // MARK: - Settings
 
 struct SettingsPage: View {
@@ -504,6 +564,7 @@ struct SettingsPage: View {
                 ActionRow(title: "Clatch on GitHub", systemImage: "chevron.left.slash.chevron.right") {
                     model.openProjectPage()
                 }
+                ActionRow(title: "Uninstall Clatch…", systemImage: "trash", isEnabled: !model.phase.isBusy) { model.page = .uninstall }
             }
 
             if let notice = model.notice {

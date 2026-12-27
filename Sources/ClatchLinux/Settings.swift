@@ -33,7 +33,11 @@ struct Settings: Codable, Equatable {
         return (try? decoder.decode(Settings.self, from: data)) ?? Settings()
     }
 
-    func save() {
+    /// Set once Clatch is uninstalled: saving would bring its folder back.
+    @MainActor static var isRetired = false
+
+    @MainActor func save() {
+        guard !Settings.isRetired else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601

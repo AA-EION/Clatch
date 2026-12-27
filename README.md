@@ -116,12 +116,19 @@ new .deb the same way as the first.
 
 ### Uninstalling
 
-1. In Clatch, switch to the account you want to keep using in Claude.
-2. **macOS**: quit Clatch and drag it to the Trash. **Windows**: *Settings › Apps › Installed apps ›
-   Clatch › Uninstall*. **Linux**: quit Clatch, then `sudo apt remove clatch`.
-3. Optional: delete Clatch's folder, which holds the other accounts' saved sign-ins
-   (**Settings › Show Accounts Folder** opens it): `~/Library/Application Support/Clatch` on macOS,
-   `%LOCALAPPDATA%\Clatch` on Windows, `~/.config/Clatch` on Linux.
+Open **Settings › Uninstall Clatch…**, choose the profile that stays in Claude, and click
+**Uninstall Clatch**. That profile stays signed in and Claude works as if Clatch had never been
+installed. Clatch's settings, backups, shortcuts, login entry, link handling and logs are removed,
+then the app itself (Linux asks for your password for the package). The other profiles go to the
+Trash / Recycle Bin: empty it to delete them for good. If Claude or you say no along the way,
+nothing is removed.
+
+On Linux you can also do it from a terminal: `clatch --uninstall "Profile name"`, then
+`sudo apt purge clatch`.
+
+Removing only the app (dragging it to the Trash, Windows' *Installed apps*, `apt remove`) leaves the
+other profiles in Clatch's folder: `~/Library/Application Support/Clatch` on macOS,
+`%LOCALAPPDATA%\Clatch` and `%LOCALAPPDATA%\Clatch-…` on Windows, `~/.config/Clatch` on Linux.
 
 ---
 

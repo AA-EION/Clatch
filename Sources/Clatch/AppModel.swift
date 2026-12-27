@@ -33,12 +33,14 @@ enum Page: Equatable {
     case confirmSideBySide
     case moveChats
     case restoreBackups
+    case uninstall
 }
 
 /// A switch the user asked for, waiting for Claude to quit.
 enum PendingOperation: Equatable {
     case switchTo(UUID)
     case addAccount(name: String, renameCurrentTo: String?)
+    case uninstall(keep: UUID)
 }
 
 /// The app's single source of truth. Idle, it holds no timers: switches,
@@ -120,6 +122,7 @@ final class AppModel: ObservableObject {
 
     /// Cheap checks done each time the panel opens.
     func panelWillOpen() {
+        if store.isRetired { return }
         claudeInstalled = ClaudeApp.isInstalled
         notice = nil
         if !phase.isBusy {
@@ -395,7 +398,8 @@ final class AppModel: ObservableObject {
     /// Asks Claude to quit again, after the user said "Cancel" in its dialog.
     func askClaudeToQuitAgain() {
         if case .closingProfiles = phase {
-            runtime.instances.keys.filter { $0 != state.activeID }.forEach { runtime.close($0) }
+            let staysOpen = uninstalling.map { $0.keep == state.activeID } ?? true
+            runtime.instances.keys.filter { !staysOpen || $0 != state.activeID }.forEach { runtime.close($0) }
             return
         }
         guard case .waitingForClaude = phase else { return }
@@ -408,6 +412,7 @@ final class AppModel: ObservableObject {
         stopPolling()
         if case .closingProfiles = phase {
             runtime.cancelClosing()
+            uninstalling = nil
             phase = .idle
             return
         }
@@ -418,6 +423,7 @@ final class AppModel: ObservableObject {
         default: claudeWasClosedForUs = false
         }
         pending = nil
+        uninstalling = nil
         phase = .idle
         if claudeWasClosedForUs && !ClaudeApp.isRunning { openActiveClaude() }
     }
@@ -497,6 +503,8 @@ final class AppModel: ObservableObject {
         }
         phase = .switching
         store.sharedItems = preferences.shareToolSettings ? AccountStore.defaultSharedItems : []
+        // Side by side each profile has its own tool settings: the kept one keeps them.
+        if uninstalling != nil && sideBySide { store.sharedItems = [] }
         var openClaude = claudeWasRunning && preferences.reopenClaude
         do {
             try store.recoverInterruptedSwitch()
@@ -510,6 +518,9 @@ final class AppModel: ObservableObject {
                 try store.addAccount(named: name)
                 // The whole point: Claude opens fresh and asks for a sign-in.
                 openClaude = true
+            case .uninstall(let id):
+                if id != store.state.activeID { try store.switchTo(id) }
+                openClaude = false
             }
             errorMessage = nil
         } catch {
@@ -519,8 +530,78 @@ final class AppModel: ObservableObject {
         pending = nil
         runtime.rescan()
         syncShortcuts()
+        if uninstalling != nil {
+            if errorMessage == nil { return cleanUp() }
+            abandonUninstall()
+        }
         if openClaude { openActiveClaude() }
         phase = .idle
+    }
+
+    // MARK: - Uninstalling
+
+    /// The uninstall in progress. `reopen`: Clatch closed Claude for it, so it opens it again at the end.
+    private var uninstalling: (keep: UUID, reopen: Bool)?
+    var isUninstalling: Bool { uninstalling != nil }
+
+    /// Removes Clatch and leaves `keep` in Claude's own folder, as if Clatch had
+    /// never been there. Claude closing, which the user can refuse, comes first;
+    /// only then is anything removed. The other profiles go to the Trash.
+    func uninstall(keeping keep: UUID) {
+        guard !phase.isBusy, !store.isRetired, account(keep) != nil else { return }
+        errorMessage = nil
+        page = .accounts
+        runtime.rescan()
+        finishInterruptedSwitchIfPossible()
+        guard !store.hasInterruptedSwitch else {
+            errorMessage = AccountStoreError.recoveryNeeded.localizedDescription
+            return
+        }
+        // The profile already in Claude's own folder stays open, undisturbed.
+        let staysOpen = keep == state.activeID
+        let reopen = !staysOpen && ClaudeApp.isRunning
+        uninstalling = (keep, reopen)
+        Log.write("Uninstall requested")
+        let toClose = runtime.instances.keys.filter { !(staysOpen && $0 == keep) }
+        phase = .closingProfiles(remaining: max(toClose.count, 1))
+        runtime.closeAll(except: staysOpen ? [keep] : []) { [weak self] in
+            guard let self, self.uninstalling != nil else { return }
+            self.phase = .idle
+            guard !staysOpen else { return self.cleanUp() }
+            self.begin(.uninstall(keep: keep))
+            self.claudeWasRunning = self.claudeWasRunning || reopen
+        }
+    }
+
+    /// The uninstall stopped before anything was removed: Clatch carries on.
+    private func abandonUninstall() {
+        guard let current = uninstalling else { return }
+        uninstalling = nil
+        phase = .idle
+        if current.reopen && !ClaudeApp.isRunning { openActiveClaude() }
+    }
+
+    /// The point of no return: Clatch's own files, its marks on the system, and the app.
+    private func cleanUp() {
+        guard let current = uninstalling else { return }
+        phase = .switching
+        do {
+            try store.retire()
+        } catch {
+            errorMessage = "Clatch was not uninstalled: its folder could not be moved to the Trash. \(error.localizedDescription)"
+            abandonUninstall()
+            requestPanel?()
+            return
+        }
+        HotKeyCenter.shared.unregister()
+        ProfileShortcuts.sync(accounts: [], enabled: false)
+        if LoginItem.isEnabled { try? LoginItem.setEnabled(false) }
+        if LinkRouter.clatchIsHandler { LinkRouter.setHandler(clatch: false) }
+        if current.reopen { ClaudeApp.open() }
+        // macOS changes the link handler in the background: give it a moment.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            MainActor.assumeIsolated { Uninstaller.removeAppAndQuit() }
+        }
     }
 
     // MARK: - Modes

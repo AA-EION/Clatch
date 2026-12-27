@@ -22,6 +22,7 @@ final class Panel {
     private var draftColor: String?
     private var chatsFrom: UUID?
     private var chatsTo: UUID?
+    private var keepProfile: UUID?
     private var observing = false
 
     init(model: AppModel) { self.model = model }
@@ -94,7 +95,7 @@ final class Panel {
 
     private func goBack() {
         switch model.page {
-        case .confirmSideBySide, .restoreBackups: model.show(.settings)
+        case .confirmSideBySide, .restoreBackups, .uninstall: model.show(.settings)
         default: model.show(.accounts)
         }
     }
@@ -115,6 +116,7 @@ final class Panel {
         if page != renderedPage {
             pageMessage = nil
             draftColor = nil
+            keepProfile = nil
         }
         renderedPage = page
 
@@ -133,13 +135,15 @@ final class Panel {
         case .confirmSideBySide: title = "Side by Side"; renderConfirmSideBySide(box)
         case .moveChats: title = "Move Code Chats"; renderMoveChats(box)
         case .restoreBackups: title = "Restore Sign-ins"; renderRestoreBackups(box)
+        case .uninstall: title = "Uninstall Clatch"; renderUninstall(box)
+        case .uninstalled: title = "Clatch"; renderUninstalled(box)
         }
         if let titleWidget {
             adw_window_title_set_title(titleWidget.t(), title)
             adw_window_title_set_subtitle(titleWidget.t(), page == .accounts
                 ? (model.sideBySide ? "Claude profiles · side by side" : "Claude profiles · one at a time") : "")
         }
-        if let backButton { gtk_widget_set_visible(backButton.t(), page == .accounts ? 0 : 1) }
+        if let backButton { gtk_widget_set_visible(backButton.t(), page == .accounts || page == .uninstalled ? 0 : 1) }
         let clamp = g(adw_clamp_new())
         adw_clamp_set_maximum_size(clamp.t(), 560)
         adw_clamp_set_child(clamp.t(), box.t())
@@ -297,8 +301,13 @@ final class Panel {
             title = "Waiting for Claude to finish…"
             caption = "Claude is closed; its background processes (Claude Code, Cowork) are still exiting."
         case .closingProfiles:
-            title = "Closing the other profiles…"
-            caption = "Going back to one at a time: Clatch asks every other profile's Claude to close. If one asks you first, confirm there. Their sign-ins are kept and backed up."
+            title = model.isUninstalling ? "Closing Claude…" : "Closing the other profiles…"
+            caption = model.isUninstalling
+                ? "Before it is removed, Clatch asks the Claudes that have to close to do so. If one asks you first, confirm there. Nothing has been removed yet."
+                : "Going back to one at a time: Clatch asks every other profile's Claude to close. If one asks you first, confirm there. Their sign-ins are kept and backed up."
+        case .removingPackage:
+            title = "Removing Clatch…"
+            caption = "Your system asks for your password to remove the package. If you close that dialog, nothing is removed."
         default:
             title = "Switching…"
             caption = "Claude will reopen with the other account."
@@ -310,7 +319,7 @@ final class Panel {
         if model.helpersTakingLong {
             UI.append(buttons, UI.button("Switch Anyway", ["pill"]) { [weak self] in self?.model.switchAnyway() })
         }
-        if model.phase != .switching {
+        if model.phase != .switching && model.phase != .removingPackage {
             UI.append(buttons, UI.button("Cancel", ["pill"]) { [weak self] in self?.model.cancelSwitch() })
         }
         return UI.card(UI.vbox(8, [UI.hbox(8, [spinner, UI.heading(title)]), UI.caption(caption), buttons]), tint: "clatch-tint-warning")
@@ -520,6 +529,46 @@ final class Panel {
         UI.append(box, UI.list(rows))
     }
 
+    // MARK: Uninstall
+
+    private func renderUninstall(_ box: GPtr) {
+        messages(box)
+        let keep = keepProfile ?? model.state.activeID
+        UI.append(box, UI.label("Which profile stays in Claude?", ["heading"]))
+        UI.append(box, UI.list(model.state.accounts.map { account in
+            UI.row(account.name, subtitle: account.id == model.state.activeID ? "In Claude's own folder now" : nil,
+                   prefix: profileIcon(account, running: model.isRunning(account.id), size: 32),
+                   suffix: account.id == keep ? [UI.icon("object-select-symbolic")] : []) { [weak self] in
+                after(0) { self?.keepProfile = account.id; self?.render(force: true) }
+            }
+        }))
+        let kept = model.account(keep ?? UUID())
+        let others = model.state.accounts.count - 1
+        var points = ["“\(kept?.name ?? "This profile")” stays signed in, and Claude works as if Clatch had never been installed."]
+        if keep != model.state.activeID { points.append("Claude closes while Clatch puts this profile in Claude's own folder.") }
+        if others > 0 {
+            points.append("\(others == 1 ? "The other profile goes" : "The other \(others) profiles go") to the Trash. Empty the Trash to delete \(others == 1 ? "it" : "them") for good; until then you can still get \(others == 1 ? "it" : "them") back.")
+        }
+        points.append("Clatch's settings, backups, shortcuts, login entry and logs are removed, then Clatch itself.")
+        if let kept, !kept.environment.isEmpty || !kept.arguments.isEmpty {
+            points.append("The environment variables and launch flags you set for this profile no longer apply.")
+        }
+        if !AppModel.isPackaged { points.append("This Clatch was not installed from its package, so its program file stays where it is.") }
+        UI.append(box, UI.card(UI.vbox(8, points.map { UI.label("• " + $0) }), tint: "clatch-tint-warning"))
+        UI.append(box, UI.sensitive(UI.buttonRow(("Cancel", { [weak self] in self?.model.show(.settings) }),
+                                                 ("Uninstall Clatch", { [weak self] in
+                                                     guard let self, let keep else { return }
+                                                     self.model.uninstall(keeping: keep, removePackage: true)
+                                                 }), destructive: true), !model.isBusy && keep != nil))
+    }
+
+    private func renderUninstalled(_ box: GPtr) {
+        UI.append(box, UI.label("Clatch is uninstalled", ["title-2"], xalign: 0.5))
+        UI.append(box, UI.label("Claude keeps the profile you chose. Clatch's folder, with any other profiles, is in the Trash as “Clatch”."
+                                + (AppModel.isPackaged ? "" : " You can delete the program file now."), xalign: 0.5))
+        UI.append(box, UI.align(UI.button("Done", ["pill", "suggested-action"]) { [weak self] in self?.close() }, h: GTK_ALIGN_CENTER))
+    }
+
     // MARK: Settings
 
     private func renderSettings(_ box: GPtr) {
@@ -561,6 +610,7 @@ final class Panel {
             actionRow("Open Claude", "applications-internet-symbolic", enabled: Claude.isInstalled && !model.isBusy) { [weak self] in self?.model.openActiveClaude() },
             actionRow("Open Log", "text-x-generic-symbolic") { [weak self] in self?.model.openLog() },
             actionRow("Clatch on GitHub", "web-browser-symbolic") { [weak self] in self?.model.openURI(AppModel.projectURL) },
+            actionRow("Uninstall Clatch…", "user-trash-symbolic", enabled: !model.isBusy) { [weak self] in self?.model.show(.uninstall) },
         ]))
 
         UI.append(box, UI.caption(Claude.isInstalled

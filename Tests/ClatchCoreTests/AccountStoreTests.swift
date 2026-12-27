@@ -219,6 +219,43 @@ final class AccountStoreTests: XCTestCase {
         XCTAssertEqual(ProcessScanner.pids(withExecutableUnder: [folder]), [running[1].processIdentifier])
     }
 
+    // MARK: Uninstalling
+
+    func testRetiringLeavesOnlyTheChosenProfileInClaude() throws {
+        try writeLive("alice", config: "{}")
+        let store = AccountStore(paths: paths)
+        let alice = try XCTUnwrap(store.state.activeID)
+        let bob = try store.addAccount(named: "Bob")
+        try writeLive("bob", config: "{}")
+        try store.switchTo(alice)
+        try store.switchTo(bob.id)
+        let trash = root.appendingPathComponent("Trash")
+        try store.retire { try FileManager.default.moveItem(at: $0, to: trash) }
+
+        XCTAssertEqual(try String(contentsOf: paths.claudeData.appendingPathComponent("Cookies"), encoding: .utf8), "bob")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.clatchRoot.path))
+        // The other profile and the account list are in the Trash, in one piece.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: trash.appendingPathComponent("accounts.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: trash.appendingPathComponent("Accounts/\(alice.uuidString)/Claude/Cookies").path))
+        // Nothing brings Clatch's folder back.
+        store.markUsed(bob.id)
+        store.load()
+        try store.save()
+        XCTAssertTrue(store.isRetired)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.clatchRoot.path))
+    }
+
+    func testRetiringStopsWhenNothingCouldBeMoved() throws {
+        try writeLive("alice", config: "{}")
+        let store = AccountStore(paths: paths)
+        XCTAssertThrowsError(try store.retire { _ in throw CocoaError(.fileWriteNoPermission) })
+        XCTAssertFalse(store.isRetired)
+        // An unfinished switch: which data belongs to whom is not settled yet.
+        try Data("{}".utf8).write(to: paths.journalFile)
+        XCTAssertThrowsError(try store.retire { _ in XCTFail("must not move anything") })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: paths.stateFile.path))
+    }
+
     // MARK: Fail-safe for a changed data layout
 
     func testLayoutCheckAcceptsNormalElectronFolder() throws {

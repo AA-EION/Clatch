@@ -107,6 +107,13 @@ internal sealed partial class LinkRouter : IDisposable
         Log.Write("claude:// links go to Claude again");
     }
 
+    /// <summary>Uninstalling: gives claude:// back to Claude if Clatch has it, and removes Clatch's own keys.</summary>
+    public void Forget()
+    {
+        if (settings.RouteSignIns || IsHandler()) Disable();
+        Registry.CurrentUser.DeleteSubKeyTree(@"Software\Clatch", throwOnMissingSubKey: false);
+    }
+
     private void Apply()
     {
         using (var key = Registry.CurrentUser.CreateSubKey(ClassesKey))

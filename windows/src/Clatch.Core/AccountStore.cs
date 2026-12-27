@@ -63,6 +63,7 @@ public sealed class AccountStore
 
     public void Save()
     {
+        if (IsRetired) return; // uninstalled: do not bring the folder back
         Directory.CreateDirectory(Paths.ClatchRoot);
         var temp = Paths.StateFile + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(State, CoreJsonContext.Default.AccountsState));
@@ -303,6 +304,28 @@ public sealed class AccountStore
         }
         Save();
         TryDelete(Paths.JournalFile);
+    }
+
+    // ---- Uninstalling -------------------------------------------------------
+
+    /// <summary>Clatch's data is gone (uninstalling): nothing is written any more.</summary>
+    public bool IsRetired { get; private set; }
+
+    /// <summary>
+    /// The last step of uninstalling: every profile but the active one, then
+    /// Clatch's own folder, goes to <paramref name="deleteFolder"/> (the app sends
+    /// them to the Recycle Bin). The active profile is in Claude's own folder and
+    /// is not touched. Safe to call again if a folder was still in use.
+    /// </summary>
+    public void Retire(Action<string>? deleteFolder = null)
+    {
+        if (HasInterruptedSwitch) throw new AccountStoreException("An earlier switch did not finish. Quit Claude so Clatch can complete it.");
+        foreach (var id in State.Accounts.Select(a => a.Id).Where(id => id != State.ActiveId).ToList()) Remove(id, deleteFolder);
+        if (Directory.Exists(Paths.ClatchRoot))
+        {
+            if (deleteFolder is not null) deleteFolder(Paths.ClatchRoot); else Directory.Delete(Paths.ClatchRoot, recursive: true);
+        }
+        IsRetired = true;
     }
 
     private static bool Exists(string path) => Directory.Exists(path) || File.Exists(path);

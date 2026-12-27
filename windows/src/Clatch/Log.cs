@@ -12,8 +12,12 @@ internal static class Log
     private static readonly object Gate = new();
     public static string FilePath { get; } = Path.Combine(Settings.Folder, "clatch.log");
 
+    /// <summary>Uninstalling: the log's folder goes away, and writing would bring it back.</summary>
+    public static bool Stopped { get; set; }
+
     public static void Write(string message)
     {
+        if (Stopped) return;
         try
         {
             lock (Gate)
