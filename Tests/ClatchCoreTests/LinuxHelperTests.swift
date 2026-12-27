@@ -108,6 +108,19 @@ final class LinuxHelperTests: XCTestCase {
         XCTAssertTrue(info.hasPrefix("[Trash Info]\nPath=\(root.standardizedFileURL.path)/Profile\nDeletionDate="))
     }
 
+    /// Chromium's children join their whole command line into one string (measured on Claude 20.3155.1).
+    func testReadsTheRewrittenCommandLineOfClaudesHelpers() {
+        let exe = "/usr/lib/claude-desktop/claude-desktop"
+        let renderer = ProcessArguments.parse(cmdline: Data("\(exe) --type=renderer --user-data-dir=/home/a b/Claude --lang=es\0".utf8))
+        XCTAssertEqual(renderer, [exe, "--type=renderer", "--user-data-dir=/home/a b/Claude", "--lang=es"])
+        XCTAssertEqual(ProcessArguments.userDataDir(in: renderer), "/home/a b/Claude")
+        // Without the final NUL, too.
+        XCTAssertEqual(ProcessArguments.parse(cmdline: Data("\(exe) --type=zygote".utf8)), [exe, "--type=zygote"])
+        // A normal command line is taken as it is.
+        XCTAssertEqual(ProcessArguments.parse(cmdline: Data("\(exe)\0--user-data-dir=/x --y\0\0".utf8)), [exe, "--user-data-dir=/x --y"])
+        XCTAssertEqual(ProcessArguments.parse(cmdline: Data("\(exe)\0".utf8)), [exe])
+    }
+
     func testProcHelpers() {
         let me = getpid()
         XCTAssertNotNil(ProcessScanner.executable(of: me))

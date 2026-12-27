@@ -16,9 +16,19 @@ public enum ProcessArguments {
     #if os(Linux)
     public static func of(_ pid: pid_t) -> [String]? {
         guard let data = FileManager.default.contents(atPath: "/proc/\(pid)/cmdline"), !data.isEmpty else { return nil }
+        return parse(cmdline: data)
+    }
+
+    /// The arguments in the contents of /proc/<pid>/cmdline. Normally each one
+    /// ends in a NUL. Chromium's child processes (renderer, GPU, zygote…)
+    /// rewrite theirs as a single string joined with spaces; that one is split
+    /// again before each " --", so values that contain spaces stay whole.
+    public static func parse(cmdline data: Data) -> [String] {
         var parts = data.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
-        if parts.last == "" { parts.removeLast() }
-        return parts
+        while parts.last == "" { parts.removeLast() }
+        guard parts.count == 1, parts[0].contains(" --") else { return parts }
+        let pieces = parts[0].components(separatedBy: " --")
+        return [pieces[0]] + pieces.dropFirst().map { "--" + $0 }
     }
     #else
     public static func of(_ pid: pid_t) -> [String]? {

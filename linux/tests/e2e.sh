@@ -58,6 +58,13 @@ C="$HOME/.config/Claude"
 start_claude
 wait_for "the stand-in Claude" lock_pid "$C"
 first=$(lock_pid "$C")
+# Another Claude, on a folder Clatch does not manage. Its helpers must not be taken for
+# processes of Claude's own folder: the switch would wait for them forever.
+mkdir -p "$WORK/other"
+start_claude "--user-data-dir=$WORK/other"
+wait_for "the unrelated Claude" lock_pid "$WORK/other"
+other=$(lock_pid "$WORK/other")
+wait_for "its helper" pgrep -f -- "^$CLAUDE --type=utility --user-data-dir=$WORK/other"
 
 start_clatch --add-account Bob
 wait_for "alice to be parked" parked alice
@@ -65,6 +72,7 @@ wait_for "the first Claude to close" bash -c "! alive $first"
 wait_for "Claude to reopen for Bob" lock_pid "$C"
 [ ! -e "$C/Cookies" ] || fail "Claude's folder should be fresh for the new account"
 grep -q "marking readyForQuit" "$HOME/.config/Clatch/Accounts"/*/Claude/logs/main.log || fail "Claude was not asked politely"
+alive "$other" || fail "the unrelated Claude must stay open"
 echo "ok 1a: add account closed Claude politely, parked alice, reopened Claude"
 
 # Where there is a systemd user session, a Claude that Clatch starts runs in its own app scope, so

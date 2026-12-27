@@ -11,7 +11,8 @@
 //    in <folder>/logs/main.log, removes the lock and exits. With
 //    STAND_IN_DECLINE=1 it says no to the first request, like a user who
 //    chose "Keep working" in Claude's dialog;
-//  * a helper process (--type=utility) that outlives the main one briefly.
+//  * a helper process (--type=utility) that outlives the main one briefly, and
+//    rewrites its command line into one string, as Chromium's children do.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <limits.h>
@@ -48,6 +49,7 @@ int main(int argc, char **argv) {
     if (helper) {
         // A helper lingers 0.6 s after its parent ends, like Chromium's processes shutting down.
         prctl(PR_SET_PDEATHSIG, SIGUSR1);
+        for (int i = 0; i + 1 < argc; i++) argv[i][strlen(argv[i])] = ' ';
         signal(SIGUSR1, onSignal);
         while (!quitRequested) pause();
         usleep(600 * 1000);
