@@ -75,6 +75,27 @@ public sealed class AccountStoreTests : IDisposable
         Assert.False(Directory.Exists(paths.ClatchRoot));
     }
 
+    [Theory]
+    [InlineData(@"C:\Users\a\AppData\Local\Clatch-0123456789ab", true)]
+    [InlineData(@"C:\Users\a\AppData\Local\Clatch-0123456789ab\", true)]
+    [InlineData(@"C:\Users\a\AppData\Local\Clatch-0123456789ab-Claude-Local", true)]
+    [InlineData(@"C:\Users\a\AppData\Local\Clatch\Accounts\01234567-89ab-cdef-0123-456789abcdef\Claude", true)]
+    [InlineData(@"C:\Users\a\AppData\Roaming\Claude", false)]
+    [InlineData(@"C:\Users\a\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc", false)]
+    [InlineData(@"C:\Users\Clatch-0123456789ab\AppData\Roaming\Claude", false)]
+    public void RecognizesProfileFolders(string folder, bool expected) => Assert.Equal(expected, ClatchPaths.IsProfileFolder(folder));
+
+    [Fact]
+    public void NeverMovesAnythingWhenClaudesFolderIsAProfile()
+    {
+        var mistaken = new ClatchPaths(Path.Combine(root, "Clatch-0123456789ab"), paths.ClatchRoot, null, root);
+        Directory.CreateDirectory(mistaken.ClaudeData);
+        var store = new AccountStore(mistaken, []);
+        Assert.Throws<AccountStoreException>(() => store.AddAccount("Bob"));
+        Assert.Throws<AccountStoreException>(() => store.Retire(_ => Assert.Fail("must not remove anything")));
+        Assert.True(Directory.Exists(mistaken.ClaudeData));
+    }
+
     [Fact]
     public void RetiringCanBeRetriedWhenAFolderIsInUse()
     {

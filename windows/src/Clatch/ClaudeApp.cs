@@ -97,7 +97,13 @@ internal sealed record ClaudeInstall(bool IsInstalled, bool IsPackaged, string D
     public static string? LastSeenExecutable { get; set; }
 
     /// <summary>Claude's data folder as last read from a running Claude (--user-data-dir), remembered across launches.</summary>
-    public static string? LastSeenDataFolder { get; set; }
+    /// <remarks>Never a profile's folder: a value an earlier version stored by mistake is dropped.</remarks>
+    public static string? LastSeenDataFolder
+    {
+        get => lastSeenDataFolder;
+        set => lastSeenDataFolder = value is not null && ClatchPaths.IsProfileFolder(value) ? null : value;
+    }
+    private static string? lastSeenDataFolder;
 
     private static readonly string ClaudeDataRoot = Path.Combine(LocalAppData, "Claude-Data");
 
@@ -110,9 +116,11 @@ internal sealed record ClaudeInstall(bool IsInstalled, bool IsPackaged, string D
 
         // The most reliable fact of all: the data folder the running Claude was
         // told to use. Electron passes --user-data-dir to every helper process.
+        // Side by side, other Claudes run on Clatch's profile folders: those say
+        // nothing about where Claude's own folder is.
         var fromCommandLine = running
             .Select(p => ClaudeCommandLine.UserDataDir(CommandLineOf(p.Pid)))
-            .FirstOrDefault(d => d is not null);
+            .FirstOrDefault(d => d is not null && !ClatchPaths.IsProfileFolder(d));
         if (fromCommandLine is not null) LastSeenDataFolder = fromCommandLine;
 
         // 1. Claude is running: its package identity (or the classic folder) says

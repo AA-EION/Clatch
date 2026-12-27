@@ -225,8 +225,16 @@ public sealed class AccountStore
         return adopted.Id;
     }
 
+    /// <summary>Last line of defence: if Claude's own folder was mistaken for a profile's, moving anything would mix accounts up.</summary>
+    private void RefuseIfLiveIsAProfile()
+    {
+        if (Paths.Folders.Any(f => ClatchPaths.IsProfileFolder(f.Live)))
+            throw new AccountStoreException("Clatch could not tell where Claude keeps its own data, so nothing was moved. Close every Claude, open Claude once, and try again.");
+    }
+
     private void Perform(SwitchJournal journal)
     {
+        RefuseIfLiveIsAProfile();
         foreach (var folder in Paths.Folders)
         {
             var parked = Paths.Stash(journal.From, folder.Key);
@@ -319,6 +327,7 @@ public sealed class AccountStore
     /// </summary>
     public void Retire(Action<string>? deleteFolder = null)
     {
+        RefuseIfLiveIsAProfile();
         if (HasInterruptedSwitch) throw new AccountStoreException("An earlier switch did not finish. Quit Claude so Clatch can complete it.");
         foreach (var id in State.Accounts.Select(a => a.Id).Where(id => id != State.ActiveId).ToList()) Remove(id, deleteFolder);
         if (Directory.Exists(Paths.ClatchRoot))

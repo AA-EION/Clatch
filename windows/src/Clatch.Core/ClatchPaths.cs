@@ -14,7 +14,7 @@ namespace Clatch.Core;
 /// folder (protected with DPAPI for the Windows user), so each copy of the
 /// folder is self-contained.
 /// </remarks>
-public sealed record ClatchPaths(string ClaudeData, string ClatchRoot, IReadOnlyList<DataFolder>? ExtraData = null,
+public sealed partial record ClatchPaths(string ClaudeData, string ClatchRoot, IReadOnlyList<DataFolder>? ExtraData = null,
                                  string? ProfileRoot = null)
 {
     /// <summary>Key of the main data folder (its stash keeps the original "Claude" name).</summary>
@@ -45,6 +45,18 @@ public sealed record ClatchPaths(string ClaudeData, string ClatchRoot, IReadOnly
         var name = "Clatch-" + id.ToString("N")[..12];
         return key == MainKey ? Path.Combine(ProfileRoot, name) : Path.Combine(ProfileRoot, $"{name}-{key}");
     }
+
+    /// <summary>
+    /// Whether a folder is one Clatch made for a parked profile (either layout),
+    /// so it can never be Claude's own folder. Side by side, a profile's Claude
+    /// runs with --user-data-dir pointing at one of these.
+    /// </summary>
+    public static bool IsProfileFolder(string folder) =>
+        ProfileFolderPattern().IsMatch(folder.Replace('/', '\\').TrimEnd('\\'));
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\\(Clatch-[0-9a-f]{12}(-[^\\]+)?|Clatch\\Accounts\\[0-9a-f-]{36}\\[^\\]+)$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex ProfileFolderPattern();
 
     /// <summary>The layout before <see cref="ProfileRoot"/>: Accounts\&lt;id&gt;\&lt;key&gt;.</summary>
     public string LegacyStash(Guid id, string key) => Path.Combine(AccountsFolder, id.ToString("D"), key);

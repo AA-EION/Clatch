@@ -132,6 +132,7 @@ internal sealed class AppModel
         {
             store.Load();
         }
+        if (Settings.LastClaudeDataFolder is { } stored && ClatchPaths.IsProfileFolder(stored)) Settings.LastClaudeDataFolder = null;
         if ((ClaudeInstall.LastSeenExecutable is { } exe && exe != Settings.LastClaudeExecutable)
             || (ClaudeInstall.LastSeenDataFolder is { } dataDir && dataDir != Settings.LastClaudeDataFolder))
         {
