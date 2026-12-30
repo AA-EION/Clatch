@@ -197,6 +197,8 @@ jobs:
           APP_ID="$(awk '/"Developer ID Application:/ && !n++ {print $2}' <<<"$LISTA")"
           PKG_ID="$(awk -F'"' '/"Developer ID Installer:/ && !n++ {print $2}' <<<"$LISTA")"
           [ -n "$APP_ID" ] || { echo "::error::Falta un Developer ID Application válido"; exit 1; }
+          # Lleva el nombre del titular, y los registros de un repositorio público los lee cualquiera.
+          if [ "$MACOS_FORMAT" = dmg ]; then PKG_ID=""; else echo "::add-mask::$PKG_ID"; fi
           { echo "APP_ID=$APP_ID"; echo "PKG_ID=$PKG_ID"; } >> "$GITHUB_ENV"
 
       - name: Firmar
@@ -340,7 +342,7 @@ jobs:
           ditto "$VOL/$APP_NAME.app" "$APP"
           hdiutil detach "$VOL" || hdiutil detach -force "$VOL"
           codesign --verify --deep --strict --verbose=2 "$APP"
-          codesign -dv --entitlements - "$APP" 2>&1 | grep -E 'Identifier=|flags=|Timestamp=|apple-events'
+          codesign -dv --entitlements - "$APP" 2>&1 | grep -E '^Identifier=|flags=|Timestamp=|apple-events'
           spctl --assess --type execute --verbose=2 "$APP"
           "$APP/Contents/MacOS/$APP_NAME" & PID=$!
           sleep 8
