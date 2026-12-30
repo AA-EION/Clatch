@@ -208,6 +208,32 @@ jobs:
           ps -o rss=,command= -p "$pid" | awk '{printf "resident memory: %.1f MB\n", $1/1024}'
           kill "$pid"
 
+      # The betas had another bundle identifier: the update must keep the
+      # settings, and must not leave two Clatches running.
+      - name: Update from beta 4, with the beta still open
+        run: |
+          set -euo pipefail
+          old=com.issen.clatch; new=com.issensoftware.clatch; app=/Applications/Clatch.app
+          rm -rf "$app"; defaults delete "$new" 2>/dev/null || true
+          curl -fsSL --retry 3 -o beta.dmg https://github.com/Issen-Software-Group/Clatch/releases/download/v0.1.0-beta.4/Clatch-0.1.0.dmg
+          echo "0a55d460f86aa5b7fa472de69f66500ff667db947b55dcbfa9ffa0089a41b555  beta.dmg" | shasum -a 256 -c -
+          mkdir -p beta mnt
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mnt" beta.dmg >/dev/null
+          ditto mnt/Clatch.app beta/Clatch.app; hdiutil detach "$PWD/mnt"
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mnt" "$(ls Clatch-*.dmg)" >/dev/null
+          ditto mnt/Clatch.app "$app"; hdiutil detach "$PWD/mnt"
+          defaults write "$old" shareToolSettings -bool false
+          defaults write "$old" checkForUpdates -bool false
+          open -n beta/Clatch.app; sleep 6
+          pgrep -f "$PWD/beta/Clatch.app" >/dev/null || { echo "::error::the beta did not start"; exit 1; }
+          open -n "$app"; sleep 10
+          if pgrep -f "$PWD/beta/Clatch.app"; then echo "::error::the beta is still open"; exit 1; fi
+          pgrep -f "$app" >/dev/null || { echo "::error::the new version is not running"; exit 1; }
+          for key in shareToolSettings checkForUpdates; do
+            [ "$(defaults read "$new" "$key")" = 0 ] || { echo "::error::$key was not copied"; exit 1; }
+          done
+          pkill -f "$app"
+
   # ----------------------------------------------------------------------------
   # Windows: unit tests, x64 + ARM64 apps (NativeAOT), one installer.
   # ----------------------------------------------------------------------------

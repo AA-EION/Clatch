@@ -7,7 +7,7 @@ The version is in `VERSION`, and nowhere else. `firmar.yml` stops if it does not
 1. Change `VERSION` and merge to `main` with the tests passing.
 2. The owner starts **Actions › Firmar release › Run workflow** from `main` with that same version. An agent may start it
    only if the owner asks. **solo_compilar** builds without signing or publishing.
-3. The run leaves a draft with the signed file and `SHA256SUMS.txt`. Write the release notes in the draft and say which
+3. Another Mac installs and opens the signed file, and the run leaves a draft with the signed file and `SHA256SUMS.txt`. Write the release notes in the draft and say which
    systems it covers.
 4. Compare the sums with the ones in the run's summary and click **Publish release**, which creates the tag.
 

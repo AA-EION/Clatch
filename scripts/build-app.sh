@@ -106,7 +106,7 @@ fi
 for lib in "${APP}/Contents/Frameworks/"*.dylib; do
   [[ -f "${lib}" ]] && codesign "${SIGN_FLAGS[@]}" "${lib}"
 done
-codesign "${SIGN_FLAGS[@]}" ${APP_FLAGS[@]+"${APP_FLAGS[@]}"} --identifier com.issen.clatch "${APP}"
+codesign "${SIGN_FLAGS[@]}" ${APP_FLAGS[@]+"${APP_FLAGS[@]}"} --identifier com.issensoftware.clatch "${APP}"
 
 log "Verifying"
 codesign --verify --deep --strict --verbose=1 "${APP}"

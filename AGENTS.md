@@ -23,7 +23,7 @@ These are decisions of the maintainer. If one seems wrong, keep to it and say so
 
 **License and identity**
 - GPL-3.0-or-later. Nothing with a license that is incompatible with it may come in.
-- The rights holder is Issen Software Group. Published identifiers never change without the owner: `com.issen.clatch` on
+- The rights holder is Issen Software Group. Published identifiers never change without the owner: `com.issensoftware.clatch` on
   macOS, `com.issensoftware.Clatch` on Linux, and on Windows the `AppId` in `windows/installer/Clatch.iss` and
   `IssenSoftware.Clatch.Profile.<id>` for each profile's taskbar button.
 - No secrets, certificates, personal data or personal paths in the repository. Never ask for the value of a secret.
@@ -79,6 +79,8 @@ Things that cost time to find out. Say how each one was checked.
 - On Linux, releasing a `URLSession` that made an HTTPS request crashes with libcurl 8.11 or later. One session lives as
   long as the process. The `linux-new-libcurl` job covers it.
 - On Linux, each signal asks Claude to quit only once: a second SIGTERM would kill it.
+- The 0.1.0 betas for macOS were `com.issen.clatch`. `LegacyIdentifier.swift` brings their settings over. The *Open at
+  login* entry and the Automation permission cannot be moved: macOS ties them to the identifier.
 - On Windows a folder cannot be moved while one of its files is open.
 
 ## Before you finish

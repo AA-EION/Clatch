@@ -46,8 +46,9 @@ enum ProfileShortcuts {
             let target = folder.appendingPathComponent("Claude – \(safeName(account.name)).app", isDirectory: true)
             let look = "\(account.badgeText)|\(account.resolvedColorHex)|\(ClaudeApp.url?.path ?? "")|\(account.name)"
             if let current = existing[account.id] {
-                if current.standardizedFileURL == target.standardizedFileURL, info(at: current)?[lookKey] as? String == look { continue }
-                try? fm.removeItem(at: current) // renamed or restyled: rebuild
+                if current.standardizedFileURL == target.standardizedFileURL, info(at: current)?[lookKey] as? String == look,
+                   info(at: current)?["CFBundleIdentifier"] as? String == identifier(of: account) { continue }
+                try? fm.removeItem(at: current) // renamed, restyled or made by a beta: rebuild
             }
             do {
                 try build(account, at: target, look: look)
@@ -55,6 +56,10 @@ enum ProfileShortcuts {
                 Log.write("Could not create the launcher for “\(account.name)”: \(error.localizedDescription)")
             }
         }
+    }
+
+    private static func identifier(of account: Account) -> String {
+        "com.issensoftware.clatch.profile.\(account.id.uuidString.lowercased())"
     }
 
     /// Clatch's launchers in the folder, by profile id.
@@ -85,7 +90,7 @@ enum ProfileShortcuts {
         try fm.createDirectory(at: contents.appendingPathComponent("Resources"), withIntermediateDirectories: true)
 
         let plist: [String: Any] = [
-            "CFBundleIdentifier": "com.issen.clatch.profile.\(account.id.uuidString.lowercased())",
+            "CFBundleIdentifier": identifier(of: account),
             "CFBundleName": "Claude – \(account.name)",
             "CFBundleDisplayName": "Claude – \(account.name)",
             "CFBundleExecutable": "launch",
