@@ -297,9 +297,42 @@ jobs:
 
       - *limpiar-macos
 
+  # Instala y abre el archivo final en otra máquina, sin secretos. Si no abre, no hay borrador.
+  probar-macos:
+    needs: firmar-macos
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: final-macos, path: final }
+      - name: Instalar y abrir como una descarga
+        run: |
+          set -euo pipefail
+          DMG="$(find final -name '*.dmg')"
+          xattr -w com.apple.quarantine "0083;00000000;Safari;" "$DMG"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+          VOL="$(hdiutil attach -readonly -noautoopen "$DMG" | awk -F'\t' '/\/Volumes\// {print $NF}')"
+          ls -la "$VOL"
+          # La ventana de instalación, para que una persona la mire. No detiene la firma.
+          mkdir -p capturas
+          open "$VOL"; sleep 8; screencapture -x capturas/ventana.png || true
+          osascript -e 'tell application "Finder" to close every window' || true
+          APP="/Applications/$APP_NAME.app"
+          ditto "$VOL/$APP_NAME.app" "$APP"
+          hdiutil detach "$VOL" || hdiutil detach -force "$VOL"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv --entitlements - "$APP" 2>&1 | grep -E 'Identifier=|flags=|Timestamp=|apple-events'
+          spctl --assess --type execute --verbose=2 "$APP"
+          "$APP/Contents/MacOS/$APP_NAME" & PID=$!
+          sleep 8
+          kill -0 "$PID" || { echo "::error::La app firmada se cerró al abrir"; exit 1; }
+          kill "$PID"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: ventana-macos, path: capturas/, retention-days: 7, if-no-files-found: warn }
+
   # ---------- Release en borrador: sin secretos de firma ----------
   release:
-    needs: [validar, firmar-macos]
+    needs: [validar, firmar-macos, probar-macos]
     if: ${{ !inputs.solo_compilar && github.triggering_actor == github.actor }}   # nadie más puede repetirla
     runs-on: ubuntu-latest
     timeout-minutes: 15
