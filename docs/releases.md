@@ -9,12 +9,15 @@ The version is in `VERSION`, and nowhere else. `firmar.yml` stops if it does not
    only if the owner asks. **solo_compilar** builds without signing or publishing.
 3. Other machines install and open the signed files, and the run leaves a draft with them and `SHA256SUMS.txt`. Write
    the release notes in the draft and say which systems it covers.
-4. Compare the sums with the ones in the run's summary and click **Publish release**, which creates the tag.
+4. The run deletes itself. Check each file against `SHA256SUMS.txt` and click **Publish release**, which creates the tag.
+
+Sign only what will be published. If a signature fails, read why and delete the run by hand.
 
 Versions with a suffix, such as `1.1.0-beta.1`, are pre-releases. The suffix goes in the tag and the file name; the app
 shows `1.1.0`.
 
-A published file is never replaced. Publish another version.
+A published file is never replaced. Publish another version. The file for another system can be added if the app's code is
+the same, as with Windows in 0.1.0.
 
 ## What each system does
 

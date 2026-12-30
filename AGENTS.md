@@ -56,6 +56,10 @@ These are decisions of the maintainer. If one seems wrong, keep to it and say so
 - Do not use `pull_request_target`.
 - The signing job never runs scripts from this repository. Its cleaning steps erase the certificate before and after
   each signature: do not remove them.
+- Sign only what will be published. Test workflow changes with `solo_compilar`.
+- The signing logs do not show who signs or with which certificate. Do not add steps that print it.
+- `borrar-firma.yml` deletes each signing run once it has left its draft. Do not remove it. If a signature fails, delete
+  its run by hand after reading why.
 - Do not start a signature, merge or publish a release unless the owner asked for it.
 
 ## Current design choices

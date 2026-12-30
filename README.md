@@ -78,15 +78,14 @@ open it, your Mac needs an internet connection.
 
 ### Windows
 
-1. Download **Clatch-…-windows-setup.exe** from
-   [beta 4](https://github.com/Issen-Software-Group/Clatch/releases/tag/v0.1.0-beta.4), the current version for Windows,
-   and run it. It installs for your
+1. Download **Clatch-…-windows-setup.exe** from the
+   [latest release](https://github.com/Issen-Software-Group/Clatch/releases/latest) and run it. It installs for your
    user only, so no administrator password is needed. The same installer works on x64 and ARM64 PCs.
 2. Clatch starts and its icon appears in the **notification area** next to the clock. (If you don't
    see it, click the **^** arrow; you can drag the icon out to keep it visible.)
 
-> The Windows beta isn't code-signed yet, so SmartScreen may say "Windows protected your PC".
-> Click **More info › Run anyway**.
+The installer is signed. Windows may still say "Windows protected your PC" while the certificate is new to it: click
+**More info › Run anyway**.
 
 ### Linux
 

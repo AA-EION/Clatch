@@ -1,0 +1,38 @@
+# Borra cada ejecución de firmar.yml en cuanto deja su borrador: registros, resumen y artefactos.
+# Una ejecución no puede borrarse a sí misma; por eso va en otro workflow. No recibe secretos ni descarga código.
+# Las que solo compilan no se borran. Las que fallan tampoco, para poder leer el motivo: se borran a mano.
+name: Borrar rastro
+
+on:
+  workflow_run:
+    workflows: ["Firmar release"]   # el «name» de firmar.yml
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  borrar:
+    name: Borrar
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.path == '.github/workflows/firmar.yml'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write      # solo para borrar esa ejecución
+    steps:
+      - name: Borrar la ejecución
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          RUTA="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          FIRMADO="$(gh api "$RUTA/jobs?per_page=100" --jq '[.jobs[] | select(.name == "release" and .conclusion == "success")] | length')"
+          if [ "$FIRMADO" = 0 ]; then echo "Solo compiló: no hay nada que borrar"; exit 0; fi
+          for i in 1 2 3 4 5; do
+            if gh api -X DELETE "$RUTA" >/dev/null 2>&1; then echo "Borrada"; exit 0; fi
+            sleep $((i * 5))
+          done
+          echo "::error::No se pudo borrar la ejecución. Bórrala a mano en Actions"; exit 1
