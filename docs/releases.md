@@ -7,8 +7,8 @@ The version is in `VERSION`, and nowhere else. `firmar.yml` stops if it does not
 1. Change `VERSION` and merge to `main` with the tests passing.
 2. The owner starts **Actions › Firmar release › Run workflow** from `main` with that same version. An agent may start it
    only if the owner asks. **solo_compilar** builds without signing or publishing.
-3. Another Mac installs and opens the signed file, and the run leaves a draft with the signed file and `SHA256SUMS.txt`. Write the release notes in the draft and say which
-   systems it covers.
+3. Other machines install and open the signed files, and the run leaves a draft with them and `SHA256SUMS.txt`. Write
+   the release notes in the draft and say which systems it covers.
 4. Compare the sums with the ones in the run's summary and click **Publish release**, which creates the tag.
 
 Versions with a suffix, such as `1.1.0-beta.1`, are pre-releases. The suffix goes in the tag and the file name; the app
@@ -21,8 +21,13 @@ A published file is never replaced. Publish another version.
 | System | State |
 |---|---|
 | macOS | `firmar.yml` signs with Developer ID, notarizes and staples `Clatch-<version>-macOS-Universal.dmg` |
-| Windows | CI builds an unsigned installer. Signing is not set up yet |
+| Windows | `firmar.yml` signs `Clatch.exe` for x64 and ARM64, builds the installer and signs it: `Clatch-<version>-windows-setup.exe` |
 | Linux | CI builds the `.deb` packages. How they are signed and where they are hosted is not decided |
+
+A release covers macOS and Windows together, because the workflow does not reuse a published version.
+
+The Windows key stays in Certum's cloud. The signing jobs open a session with a one-time code computed on the runner,
+sign, and close it. No code of this project runs in them. The uninstaller that Inno Setup writes is not signed.
 
 The notarization ticket is attached to the DMG, not to the app inside, so the first launch needs an internet connection.
 
