@@ -25,7 +25,10 @@ concurrency:
 env:
   APP_NAME: Clatch        # nombre de la app, sin .app
   MACOS_FORMAT: dmg       # dmg, pkg o ambos
+  SIGN_PRERELEASES: "true"      # firmar también las preliminares; lo decide el dueño
 
+# Los registros muestran lo mínimo: ni quién firma, ni sus identificadores, ni la respuesta completa de Apple.
+# Si algo falla, muestra solo el motivo. No agregues «codesign -dv», «find-identity» ni volcados de variables.
 # runs-on: pon en cada job el runner que use el proyecto. La limpieza funciona igual en cualquiera.
 jobs:
   validar:
@@ -44,6 +47,9 @@ jobs:
           set -euo pipefail
           [ "$BUILD_ONLY" = true ] || [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ] || { echo "::error::Inicia la firma desde $DEFAULT_BRANCH"; exit 1; }
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::Versión no válida"; exit 1; }
+          if [[ "$BUILD_ONLY" != true && "$SIGN_PRERELEASES" != true && "$VERSION" == *-* ]]; then
+            echo "::error::Aquí no se firman las versiones preliminares. Usa solo_compilar"; exit 1
+          fi
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" >/dev/null 2>&1; then
             echo "::error::El tag v$VERSION ya existe; usa otra versión"; exit 1
           fi
@@ -172,7 +178,7 @@ jobs:
           security set-keychain-settings -lut 5400 "$KC"
           security unlock-keychain -p "$CLAVE" "$KC"
           security import "$P12" -P "$MAC_CERT_PASSWORD" -f pkcs12 -k "$KC" \
-            -T /usr/bin/codesign -T /usr/bin/pkgbuild
+            -T /usr/bin/codesign -T /usr/bin/pkgbuild >/dev/null
           # Intermedio público de Apple. Los Mac de GitHub lo traen; uno recién instalado no, y sin él el certificado no vale.
           # codesign no lo encuentra en un llavero temporal: va en el de inicio de sesión y se quita al limpiar.
           G2_SHA=F16CD3C54C7F83CEA4BF1A3E6A0819C8AAA8E4A1528FD144715F350643D2DF3A
@@ -197,6 +203,9 @@ jobs:
           APP_ID="$(awk '/"Developer ID Application:/ && !n++ {print $2}' <<<"$LISTA")"
           PKG_ID="$(awk -F'"' '/"Developer ID Installer:/ && !n++ {print $2}' <<<"$LISTA")"
           [ -n "$APP_ID" ] || { echo "::error::Falta un Developer ID Application válido"; exit 1; }
+          # GitHub muestra las variables en cada paso: estas identifican al titular.
+          echo "::add-mask::$APP_ID"
+          [ -z "$PKG_ID" ] || echo "::add-mask::$PKG_ID"
           { echo "APP_ID=$APP_ID"; echo "PKG_ID=$PKG_ID"; } >> "$GITHUB_ENV"
 
       - name: Firmar
@@ -300,11 +309,14 @@ jobs:
           R="$RUNNER_TEMP/notaria.json"
           for f in salida/*; do
             xcrun notarytool submit "$f" "${AUTH[@]}" --wait --timeout 30m --output-format json > "$R" || true
-            cat "$R"; echo
-            ID="$(plutil -extract id raw -o - "$R")"
-            ESTADO="$(plutil -extract status raw -o - "$R")"
-            xcrun notarytool log "$ID" "${AUTH[@]}" || true
-            [ "$ESTADO" = Accepted ] || { echo "::error::Notarización de $f: $ESTADO"; exit 1; }
+            ID="$(plutil -extract id raw -o - "$R" 2>/dev/null)" || { echo "::error::Apple no recibió $f"; exit 1; }
+            ESTADO="$(plutil -extract status raw -o - "$R" 2>/dev/null || echo desconocido)"
+            echo "Notarización de $f: $ESTADO"
+            if [ "$ESTADO" != Accepted ]; then
+              # Solo los problemas que encontró Apple, no el informe completo.
+              xcrun notarytool log "$ID" "${AUTH[@]}" "$R" >/dev/null && plutil -extract issues json -o - "$R" || true
+              echo "::error::Apple no aceptó $f"; exit 1
+            fi
             xcrun stapler staple "$f"
             xcrun stapler validate "$f"
             # Lo que decide el Mac de una persona al abrir la descarga.
@@ -332,22 +344,20 @@ jobs:
           spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
           VOL="$(hdiutil attach -readonly -noautoopen "$DMG" | awk -F'\t' '/\/Volumes\// {print $NF}')"
           ls -la "$VOL"
-          # La ventana de instalación, para que una persona la mire. No detiene la firma.
-          mkdir -p capturas
-          open "$VOL"; sleep 8; screencapture -x capturas/ventana.png || true
-          osascript -e 'tell application "Finder" to close every window' || true
           APP="/Applications/$APP_NAME.app"
           ditto "$VOL/$APP_NAME.app" "$APP"
           hdiutil detach "$VOL" || hdiutil detach -force "$VOL"
           codesign --verify --deep --strict --verbose=2 "$APP"
-          codesign -dv --entitlements - "$APP" 2>&1 | grep -E 'Identifier=|flags=|Timestamp=|apple-events'
+          # Sin mostrar quién firmó.
+          DATOS="$(codesign -dv --entitlements - "$APP" 2>&1)"
+          for d in "Identifier=com.issensoftware.clatch" "(runtime)" "com.apple.security.automation.apple-events"; do
+            grep -F -- "$d" <<<"$DATOS" >/dev/null || { echo "::error::A la app firmada le falta: $d"; exit 1; }
+          done
           spctl --assess --type execute --verbose=2 "$APP"
           "$APP/Contents/MacOS/$APP_NAME" & PID=$!
           sleep 8
           kill -0 "$PID" || { echo "::error::La app firmada se cerró al abrir"; exit 1; }
           kill "$PID"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: ventana-macos, path: capturas/, retention-days: 7, if-no-files-found: warn }
 
   # ---------- Windows: firmar la app, empaquetar y firmar el instalador ----------
   firmar-windows:
@@ -387,7 +397,7 @@ jobs:
         with:
           email: ${{ secrets.CERTUM_EMAIL }}
           otpauth: ${{ secrets.CERTUM_OTPAUTH }}
-          thumbprint: ${{ vars.CERTUM_THUMBPRINT }}
+          thumbprint: ${{ secrets.CERTUM_THUMBPRINT }}   # como secreto, sale tapada en los registros
       # Solo lo propio: el resto es de Microsoft y ya viene firmado.
       - uses: TIANLI0/codesign/sign@45456fa876156bc520dbafdde61b9340c200acf1
         with:
@@ -443,7 +453,7 @@ jobs:
         with:
           email: ${{ secrets.CERTUM_EMAIL }}
           otpauth: ${{ secrets.CERTUM_OTPAUTH }}
-          thumbprint: ${{ vars.CERTUM_THUMBPRINT }}
+          thumbprint: ${{ secrets.CERTUM_THUMBPRINT }}   # como secreto, sale tapada en los registros
       # Firma el instalador. Cambia el patrón a *.msi si corresponde.
       - uses: TIANLI0/codesign/sign@45456fa876156bc520dbafdde61b9340c200acf1
         with:
@@ -476,7 +486,7 @@ jobs:
             $s = Get-AuthenticodeSignature $f
             if ($s.Status -ne 'Valid') { throw "${f}: $($s.Status)" }
             if (-not $s.TimeStamperCertificate) { throw "${f}: sin sello de tiempo" }
-            Write-Host "$f válido, $($s.SignerCertificate.Thumbprint), emitido por $($s.SignerCertificate.Issuer)"
+            Write-Host "${f}: firma válida, con sello de tiempo"
           }
           $setup = (Get-ChildItem final -Filter *.exe | Select-Object -First 1).FullName
           Comprobar $setup
@@ -522,4 +532,4 @@ jobs:
           OPC=(); [[ "$TAG" == *-* ]] && OPC+=(--prerelease)   # 1.2.0-beta.1 siempre es preliminar
           # Un borrador no crea el tag: lo crea la cuenta dueña al pulsar "Publish release".
           gh release create "$TAG" plano/* --draft --target "$GITHUB_SHA" --title "$APP_NAME $TAG" --generate-notes "${OPC[@]}"
-          { echo "Borrador creado. Revísalo en Releases y pulsa Publish release."; echo; echo '```'; cat plano/SHA256SUMS.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "Borrador creado. Revísalo en Releases y pulsa Publish release. Esta ejecución se borra sola."; echo; echo '```'; cat plano/SHA256SUMS.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
