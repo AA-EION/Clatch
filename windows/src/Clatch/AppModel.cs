@@ -37,7 +37,7 @@ internal abstract record PendingOperation
 internal sealed class AppModel
 {
     public static readonly Uri DonateUri = new("https://www.paypal.com/donate/?business=juanesgtgt2%40gmail.com&no_recurring=0&item_name=Issen+Software+Group");
-    public static readonly Uri ProjectUri = new("https://github.com/AA-EION/Clatch");
+    public static readonly Uri ProjectUri = new("https://github.com/Issen-Software-Group/Clatch");
     public static readonly Uri TermsUri = new("https://www.anthropic.com/legal/consumer-terms");
 
     private readonly DispatcherQueue dispatcher;

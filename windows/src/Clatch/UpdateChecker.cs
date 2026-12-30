@@ -16,7 +16,7 @@ internal static class UpdateChecker
 {
     public sealed record Update(string Version, Uri Page);
 
-    private static readonly Uri ReleasesApi = new("https://api.github.com/repos/AA-EION/Clatch/releases?per_page=15");
+    private static readonly Uri ReleasesApi = new("https://api.github.com/repos/Issen-Software-Group/Clatch/releases?per_page=15");
 
     public static bool IsDue(Settings settings) =>
         settings.LastUpdateCheck is not { } last || DateTimeOffset.Now - last > TimeSpan.FromHours(24);

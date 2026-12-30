@@ -59,7 +59,7 @@ Recommends: xdg-desktop-portal
 Suggests: claude-desktop, gnome-shell-extension-appindicator
 Section: utils
 Priority: optional
-Homepage: https://github.com/AA-EION/Clatch
+Homepage: https://github.com/Issen-Software-Group/Clatch
 Description: Switch Claude Desktop accounts without signing out
  Clatch keeps each of your Claude Desktop accounts signed in and switches
  between them from the notification area or with a keyboard shortcut: one

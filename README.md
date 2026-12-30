@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <sub>By <a href="https://issen.kurokamicorp.com/"><b>Issen Software Group</b></a></sub>
+  <sub>By <a href="https://issensoftware.com/"><b>Issen Software Group</b></a></sub>
 </p>
 
 <p align="center">
@@ -68,32 +68,30 @@ its own sign-in and its own local data.
 
 ### macOS
 
-1. Download the latest **Clatch .dmg** from the
-   [Releases page](https://github.com/AA-EION/Clatch/releases).
+1. Download the **.dmg** from the
+   [latest release](https://github.com/Issen-Software-Group/Clatch/releases/latest).
 2. Open it and drag **Clatch** into **Applications**.
 3. Open Clatch from your Applications folder. Its icon (two people) appears in the menu bar.
 
-> **Test builds (marked "Pre-release")** aren't signed by Apple yet, so macOS will refuse to
-> open them the first time. After copying the app to Applications, go to
-> **System Settings › Privacy & Security** and click **Open Anyway** (on macOS 14 and older:
-> right-click Clatch › **Open**). You can also run this in Terminal instead:
-> `xattr -dr com.apple.quarantine /Applications/Clatch.app`
+Releases for macOS are signed and notarized by Apple, so the app opens like any other download. The first time you
+open it, your Mac needs an internet connection.
 
 ### Windows
 
-1. Download **Clatch-…-windows-setup.exe** from the
-   [Releases page](https://github.com/AA-EION/Clatch/releases) and run it. It installs for your
+1. Download **Clatch-…-windows-setup.exe** from
+   [beta 4](https://github.com/Issen-Software-Group/Clatch/releases/tag/v0.1.0-beta.4), the current version for Windows,
+   and run it. It installs for your
    user only, so no administrator password is needed. The same installer works on x64 and ARM64 PCs.
 2. Clatch starts and its icon appears in the **notification area** next to the clock. (If you don't
    see it, click the **^** arrow; you can drag the icon out to keep it visible.)
 
-> **Test builds** aren't code-signed yet, so SmartScreen may say "Windows protected your PC".
+> The Windows beta isn't code-signed yet, so SmartScreen may say "Windows protected your PC".
 > Click **More info › Run anyway**.
 
 ### Linux
 
-1. Download **Clatch-…-linux-amd64.deb** (Intel/AMD) or **Clatch-…-linux-arm64.deb** from the
-   [Releases page](https://github.com/AA-EION/Clatch/releases).
+1. Download **Clatch-…-linux-amd64.deb** (Intel/AMD) or **Clatch-…-linux-arm64.deb** from
+   [beta 4](https://github.com/Issen-Software-Group/Clatch/releases/tag/v0.1.0-beta.4), the current version for Linux.
 2. Install it with your software installer, or in a terminal:
 
    ```bash
@@ -275,7 +273,7 @@ it expects. If not, the switch stops *before anything is moved* and Clatch shows
 
 Continuing is not dangerous: Clatch only ever renames folders and never deletes anything. At worst
 Claude starts signed out, or the switch has no effect. If you see this warning, please
-[open an issue](https://github.com/AA-EION/Clatch/issues) so Clatch can be updated.
+[open an issue](https://github.com/Issen-Software-Group/Clatch/issues) so Clatch can be updated.
 
 ### Settings
 
@@ -313,12 +311,12 @@ desktop) tells you and you can pick another one.
 |---|---|
 | **Clatch keeps "Waiting for Claude to quit/close"** | Claude may be showing a "quit?" dialog behind other windows. Answer it, or click **Cancel** in Clatch. On Windows you can also quit Claude from its notification area icon. |
 | **"Claude's data looks different"** | Claude may have changed how it stores data. See [above](#if-claudes-data-looks-different). |
-| **"Waiting for Claude to finish" doesn't end** | A Claude background process is still running. Wait a moment. On macOS, **Switch Anyway** is safe (see [How it works](docs/HOW-IT-WORKS.md)); on Windows Clatch has to wait, because Windows can't move a folder whose files are in use. |
+| **"Waiting for Claude to finish" doesn't end** | A Claude background process is still running. Wait a moment. On macOS, **Switch Anyway** is safe (see [How it works](docs/how-it-works.md)); on Windows Clatch has to wait, because Windows can't move a folder whose files are in use. |
 | **The shortcut does nothing** | Another app may own it. Open **Settings**; Clatch shows a warning if the shortcut is taken. Pick another one. |
 | **No Clatch icon on Linux** | Your desktop has no notification area (plain GNOME): add the *AppIndicator and KStatusNotifierItem Support* extension, or open Clatch from the app grid. |
 | **The shortcut does nothing on Linux** | Open **Settings**: Clatch says how your desktop handles it. On GNOME 48+ and KDE, confirm the shortcut in the dialog your desktop shows the first time. |
 | **Claude shows the wrong account** | Make sure you only switch with Clatch, not by signing out inside Claude. If you signed out, sign in again; the account in Clatch is simply refreshed. |
-| **Anything else** | Open an [issue](https://github.com/AA-EION/Clatch/issues). |
+| **Anything else** | Open an [issue](https://github.com/Issen-Software-Group/Clatch/issues). |
 
 ---
 
@@ -349,7 +347,7 @@ Claude the sign-in link (Automation).
 
 ---
 
-## How it works (short version)
+## How it works
 
 On macOS:
 
@@ -379,82 +377,31 @@ tokens) in `~/Library/Application Support/Claude`. Switching moves that folder a
 the other account's folder in. Both moves are instant renames on the same disk, recorded in a
 journal first, so even a power cut halfway through gets finished the next time Clatch starts.
 
-More detail: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md)
+More detail: [docs/how-it-works.md](docs/how-it-works.md)
 
 ---
 
+## Documentation
+
+| Guide | Covers |
+|---|---|
+| [How it works](docs/how-it-works.md) | The design and the reasons behind it |
+| [Development](docs/development.md) | Building on each system, source layout and conventions |
+| [Testing](docs/testing.md) | What is tested, what is not, and how to run the tests |
+| [Releases](docs/releases.md) | Versions, signing and publishing |
+| [Security](SECURITY.md) | Reporting a vulnerability |
+
 ## For developers
 
-### Building for macOS
-
-You need **Xcode 26** or later (Swift 6.2 and the macOS 26 SDK). The app still runs on macOS 11.
+On a Mac with **Xcode 26** or later:
 
 ```bash
 swift test                    # unit tests
-./scripts/build-app.sh        # → dist/Clatch.app (universal arm64 + x86_64)
-./scripts/make-dmg.sh         # → dist/Clatch-<version>.dmg
-open dist/Clatch.app
+./scripts/build-app.sh        # → dist/Clatch.app
 ```
 
-Local builds are signed ad hoc. To sign with your own certificate:
-
-```bash
-export CLATCH_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
-./scripts/build-app.sh && ./scripts/make-dmg.sh
-```
-
-### Building for Windows
-
-You need the **.NET 10 SDK**, Visual Studio 2022 or later with the C++ build tools for x64 and ARM64
-(NativeAOT), and **Inno Setup 6.3+** for the installer.
-
-```powershell
-dotnet test windows/tests/Clatch.Core.Tests    # unit tests (also run on macOS and Linux)
-pwsh windows/scripts/build.ps1                 # → windows/out/Clatch-<version>-windows-setup.exe
-```
-
-### Building for Linux
-
-You need **Swift 6.2+** for Linux and the GTK 4 and libadwaita development packages. Build on
-Ubuntu 22.04 (the oldest supported system) so the package installs on everything newer.
-
-```bash
-sudo apt install libgtk-4-dev libadwaita-1-dev libcurl4-openssl-dev dpkg-dev
-swift test                                   # unit tests (the same core as macOS)
-swift build --product clatch && .build/debug/clatch
-linux/build-deb.sh 0.1.0-dev                 # → dist/Clatch-0.1.0-dev-linux-<arch>.deb
-```
-
-`linux/tests/e2e.sh` runs the end-to-end tests against a stand-in Claude
-(`linux/tests/stand-in-claude.c`, installed as `/usr/lib/claude-desktop/claude-desktop`), under
-`xvfb-run -a dbus-run-session`.
-
-### Layout
-
-| Path | What's there |
-|---|---|
-| `Sources/ClatchCore` | Accounts, folder switching with journal and recovery, process scanning. No UI; unit-tested. |
-| `Sources/Clatch` | The menu bar app: AppKit status item and popover, SwiftUI panel, Carbon hot key. |
-| `Tests/ClatchCoreTests` | Switching, recovery after a crash, shared settings, shortcut rules. |
-| `scripts/` | App bundle, DMG, icon and DMG background rendering, CI signing. |
-| `windows/src/Clatch.Core` | The same engine in C#: accounts, journaled switching, fail-safe. No Windows APIs; unit-tested. |
-| `windows/src/Clatch` | The Windows app: WinUI 3 flyout, notification area icon, hot key, Restart Manager, Claude detection. |
-| `windows/installer` | Inno Setup script: one per-user installer for x64 and ARM64. |
-| `Sources/ClatchLinux` | The Linux app: GTK 4 / libadwaita window and switcher, tray (StatusNotifierItem over D-Bus), shortcut (GlobalShortcuts portal), Claude's processes. |
-| `Sources/CGtk` | The C API of GTK, libadwaita and GIO, for Swift. |
-| `linux/` | The .deb (desktop entry, AppStream data), CI setup, stand-in Claude and end-to-end tests. |
-| `.github/workflows` | CI on Apple silicon, Intel, Windows (x64, ARM64) and Linux (amd64, arm64); releases (DMG, Windows installer, .deb) from `v*` tags. |
-
-### Releasing
-
-`VERSION` holds the version for all three platforms. Bump it, then push a tag. A tag with a suffix publishes a prerelease:
-
-```bash
-git tag -a v0.1.0-beta.1 -m "Clatch 0.1.0 beta 1" && git push origin v0.1.0-beta.1
-```
-
-Stable tags need the signing and notarization secrets listed in
-[`.github/workflows/release.yml`](.github/workflows/release.yml).
+Windows and Linux are in [docs/development.md](docs/development.md). Read [CONTRIBUTING.md](CONTRIBUTING.md) before
+changing anything, and [AGENTS.md](AGENTS.md) if you are an AI agent.
 
 ---
 
@@ -488,3 +435,11 @@ the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 
 Clatch is an independent project. It is not made by, affiliated with or endorsed by Anthropic.
 "Claude" is a trademark of Anthropic, PBC.
+
+The parts written by others keep their own license: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+<div align="center">
+<br>
+<img alt="Clatch" src="docs/assets/icon.png" width="72">
+<p>Made by <a href="https://issensoftware.com">Issen Software Group</a> · <a href="mailto:contactus@issensoftware.com">contactus@issensoftware.com</a></p>
+</div>

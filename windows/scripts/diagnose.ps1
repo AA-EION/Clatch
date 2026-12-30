@@ -9,7 +9,7 @@
 # Run it in a normal (not administrator) PowerShell window, ideally with
 # Claude Desktop open and signed in:
 #
-#   irm https://raw.githubusercontent.com/AA-EION/Clatch/main/windows/scripts/diagnose.ps1 | iex
+#   irm https://raw.githubusercontent.com/Issen-Software-Group/Clatch/main/windows/scripts/diagnose.ps1 | iex
 #
 # Works with Windows PowerShell 5.1 and PowerShell 7.
 

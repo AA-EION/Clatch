@@ -1,41 +1,125 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# CI: build, test and package on real macOS, Windows and Linux runners.
+# Pruebas en máquinas de GitHub.
 #
-# GitHub's macOS runners are Apple silicon VMs, plus an Intel image
-# (macos-15-intel) used to prove the universal app really runs on x86_64
-# hardware, not just under Rosetta. Linux packages are built on Ubuntu 22.04
-# (the oldest system Claude Desktop supports) for amd64 and arm64, and
-# installed and tested again on Ubuntu 24.04.
-
+# Las máquinas de GitHub son un recurso compartido y escaso, sobre todo las de Mac. Aquí nada se revisa
+# menos antes de fusionar o publicar, pero tampoco corre nada que no haga falta:
+#
+#   solo documentos, o contenido ya probado   ninguna máquina cara
+#   pull request en borrador                  lo rápido, en Linux
+#   pull request listo, main o a mano         todo
+#
+# Cada máquina encuentra fallos que las demás no ven:
+#   macos-26               la app universal, el DMG y las pruebas en Apple silicon
+#   macos-15-intel         las pruebas y la app en x86_64 de verdad, no con Rosetta
+#   macos-15               el DMG en el macOS anterior
+#   windows-latest / arm   los instaladores y los cambios de cuenta en x64 y en ARM64
+#   ubuntu-22.04           el .deb en el sistema más antiguo admitido, en amd64 y arm64
+#   ubuntu-24.04           ese mismo .deb instalado en un sistema más nuevo
+#   swift:6.4.3            un libcurl 8.11+, donde fallaba la búsqueda de actualizaciones
+#
+# «Resultado» es el único check que se exige para fusionar: siempre responde.
 name: CI
+run-name: CI ${{ github.event.pull_request.draft && 'rápida' || 'completa' }}   # «plan» busca este nombre
 
 on:
   push:
-    branches: ["**"]
-    tags-ignore: ["v*"]  # release.yml handles tags
+    branches: [main]      # las demás ramas las cubre su pull request; nunca "**"
   pull_request:
-  workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:      # a mano corre todo, aunque ya se haya probado
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # Un push nuevo reemplaza la corrida anterior de su pull request. En main no se corta nada.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read       # para ver si este contenido ya se probó
+    outputs:
+      codigo: ${{ steps.plan.outputs.codigo }}
+      completo: ${{ steps.plan.outputs.completo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # Lo que no necesita compilar ni probar. docs/assets no está: el .deb lleva ese icono.
+          DOCUMENTOS='(\.md$|^LICENSE$|^\.github/(ISSUE_TEMPLATE|assets)/|^\.github/CODEOWNERS$)'
+          base=""
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base="$(git merge-base "$PR_BASE_SHA" HEAD)"
+          elif [ "$GITHUB_EVENT_NAME" = push ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            base="$BEFORE_SHA"
+          fi
+          codigo=true; completo=true; motivo="Todo"
+          if [ "$PR_DRAFT" = true ]; then completo=false; motivo="Borrador: solo lo rápido"; fi
+          if [ -n "$base" ] && ! git diff --name-only "$base" HEAD | grep -vE "$DOCUMENTOS" | grep . >/dev/null; then
+            codigo=false; motivo="Solo cambian documentos"
+          elif [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && [ "$completo" = true ]; then
+            # El mismo contenido exacto ya pasó completo, por ejemplo en el pull request que se acaba de fusionar.
+            # Si GitHub no responde, se prueba todo.
+            arbol="$(git rev-parse 'HEAD^{tree}')"
+            previas="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?status=success&per_page=100" \
+              --jq '.workflow_runs[] | select(.display_title == "CI completa") | .head_commit.tree_id' || true)"
+            if grep -qx "$arbol" <<<"$previas"; then codigo=false; motivo="Este contenido ya pasó la CI completa"; fi
+          fi
+          { echo "codigo=$codigo"; echo "completo=$completo"; } >> "$GITHUB_OUTPUT"
+          echo "**Plan:** $motivo" >> "$GITHUB_STEP_SUMMARY"
+
+  # Pruebas que no necesitan Mac ni Windows. Si esto falla, lo caro no arranca.
+  rapido:
+    name: Rápido
+    needs: plan
+    if: needs.plan.outputs.codigo == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Shell scripts
+        run: shellcheck --severity=error scripts/*.sh linux/*.sh linux/tests/*.sh
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Windows core tests (no Windows APIs)
+        run: dotnet test windows/tests/Clatch.Core.Tests -c Release
+
   # ----------------------------------------------------------------------------
   # Universal app + DMG, unit tests on both architectures.
-  # Signed + notarized when the repository has signing secrets (not on pull
-  # requests); otherwise ad-hoc signed so the whole pipeline still runs.
+  # Ad-hoc signed: only firmar.yml signs, and CI never sees a secret.
   # ----------------------------------------------------------------------------
   package:
     name: Build, test, package
+    needs: [plan, rapido]
+    if: needs.plan.outputs.codigo == 'true' && needs.plan.outputs.completo == 'true'
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Select the newest Xcode
         run: |
@@ -46,23 +130,12 @@ jobs:
       - name: Unit tests (arm64)
         run: swift test
 
-      - name: Import signing certificate
-        if: github.event_name != 'pull_request'
-        env:
-          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
-        run: ./scripts/ci-import-certificate.sh
-
       - name: Build universal app
         env:
-          CLATCH_BUILD_NUMBER: ${{ github.run_number }}
+          BUILD_NUMBER: ${{ github.run_number }}
         run: ./scripts/build-app.sh
 
       - name: Disk image
-        env:
-          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
-          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: ./scripts/make-dmg.sh
 
       - name: Launch smoke test
@@ -73,7 +146,7 @@ jobs:
           kill -0 "$pid" || { echo "::error::Clatch exited early"; exit 1; }
           kill "$pid"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Clatch-dmg
           path: dist/*.dmg
@@ -85,10 +158,15 @@ jobs:
   # ----------------------------------------------------------------------------
   tests-intel:
     name: Unit tests · macos-15-intel
+    needs: [plan, rapido]
+    if: needs.plan.outputs.codigo == 'true' && needs.plan.outputs.completo == 'true'
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Select the newest Xcode
         run: |
           latest="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
@@ -110,7 +188,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Clatch-dmg
       - name: Mount, copy to /Applications, launch
@@ -135,11 +213,16 @@ jobs:
   # ----------------------------------------------------------------------------
   windows:
     name: Windows · build, test, installer
+    needs: [plan, rapido]
+    if: needs.plan.outputs.codigo == 'true' && needs.plan.outputs.completo == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
       - name: Inno Setup
@@ -159,7 +242,7 @@ jobs:
       - name: Panel and menu open from the icon (UI smoke test)
         shell: pwsh
         run: ./windows/scripts/ui-smoke.ps1 -Exe windows/out/win-x64/Clatch.exe -Shots windows/out/shots
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: windows-ui-screenshots
@@ -185,7 +268,7 @@ jobs:
           Start-Sleep 8
           if ($p.HasExited) { throw "installed Clatch exited early (code $($p.ExitCode))" }
           Stop-Process $p
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Clatch-windows
           path: windows/out/Clatch-*-windows-setup.exe
@@ -201,8 +284,11 @@ jobs:
     runs-on: windows-11-arm
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Clatch-windows
           path: setup
@@ -233,7 +319,7 @@ jobs:
       - name: Side by side, with profile shortcuts
         shell: pwsh
         run: ./windows/scripts/sbs-test.ps1 -Exe "$env:LOCALAPPDATA\Programs\Clatch\Clatch.exe"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: windows-arm-screenshots
@@ -241,16 +327,18 @@ jobs:
           if-no-files-found: warn
 
   # ----------------------------------------------------------------------------
-  # What people see when they open the DMG (diagnostic, never fails the build).
+  # What people see when they open the DMG. Only when CI is started by hand:
+  # it is a picture for a person to look at, and it never fails the build.
   # ----------------------------------------------------------------------------
   dmg-look:
     name: DMG window screenshot
     needs: package
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 15
     continue-on-error: true
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Clatch-dmg
       - name: Open in Finder and screenshot
@@ -262,7 +350,7 @@ jobs:
           screencapture -x shots/dmg-window.png || true
           osascript -e 'tell application "Finder" to close every window' || true
           hdiutil detach "$mnt" || hdiutil detach -force "$mnt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dmg-window
           path: shots/*.png
@@ -275,6 +363,8 @@ jobs:
   # ----------------------------------------------------------------------------
   linux:
     name: Linux ${{ matrix.arch }} · build, test, package
+    needs: [plan, rapido]
+    if: needs.plan.outputs.codigo == 'true' && needs.plan.outputs.completo == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -284,8 +374,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/cache@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/swift
           key: swift-6.4.3-${{ matrix.runner }}
@@ -310,13 +403,13 @@ jobs:
       - name: Window screenshots
         if: always()
         run: xvfb-run -a -s "-screen 0 1000x900x24" dbus-run-session -- ./linux/tests/screenshots.sh /usr/bin/clatch shots
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: linux-screenshots-${{ matrix.arch }}
           path: shots/*.png
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Clatch-linux-${{ matrix.arch }}
           path: dist/Clatch-*.deb
@@ -334,8 +427,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Clatch-linux-${{ matrix.arch }}
       - name: Test tools
@@ -358,11 +454,16 @@ jobs:
   # ----------------------------------------------------------------------------
   linux-new-libcurl:
     name: Linux core · newer libcurl (swift:6.4.3 image)
+    needs: [plan, rapido]
+    if: needs.plan.outputs.codigo == 'true' && needs.plan.outputs.completo == 'true'
     runs-on: ubuntu-24.04
     container: swift:6.4.3
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: GTK headers (the package also builds the app)
         run: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libgtk-4-dev libadwaita-1-dev pkg-config ca-certificates
       - name: libcurl version
@@ -372,5 +473,22 @@ jobs:
           dpkg --compare-versions "$version" ge 8.11 || echo "::warning::libcurl $version is older than 8.11: the regression check cannot reproduce the crash here"
       - name: Core tests, with repeated HTTPS update checks
         env:
-          CLATCH_HTTPS_REGRESSION_URL: https://raw.githubusercontent.com/AA-EION/Clatch/main/VERSION
+          CLATCH_HTTPS_REGRESSION_URL: https://raw.githubusercontent.com/Issen-Software-Group/Clatch/main/VERSION
         run: swift test --filter "ReleaseCheckTests|SafeFileTests|LinuxHelperTests|AccountStoreTests"
+
+  # Solo valen «success» y «skipped». Cualquier otra respuesta es un fallo.
+  resultado:
+    name: Resultado
+    needs: [plan, rapido, package, tests-intel, install-smoke, windows, windows-arm, linux, linux-newer, linux-new-libcurl]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          JOB_RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          [ "$PLAN_RESULT" = success ] || { echo "::error::El plan no terminó bien: $PLAN_RESULT"; exit 1; }
+          for r in $JOB_RESULTS; do
+            case "$r" in success|skipped) ;; *) echo "::error::Un job terminó en $r"; exit 1 ;; esac
+          done

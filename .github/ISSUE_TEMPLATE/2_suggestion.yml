@@ -1,0 +1,11 @@
+name: Suggestion
+description: Something you would like Clatch to do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What do you want to do, and what stops you today?
+      description: This page is public. You can write in English or Spanish.
+    validations:
+      required: true
