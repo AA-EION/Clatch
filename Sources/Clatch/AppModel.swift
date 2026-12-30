@@ -815,7 +815,7 @@ final class AppModel: ObservableObject {
     // MARK: - Links
 
     static let donateURL = URL(string: "https://www.paypal.com/donate/?business=juanesgtgt2%40gmail.com&no_recurring=0&item_name=Issen+Software+Group")!
-    static let projectURL = URL(string: "https://github.com/AA-EION/Clatch")!
+    static let projectURL = URL(string: "https://github.com/Issen-Software-Group/Clatch")!
     static let termsURL = URL(string: "https://www.anthropic.com/legal/consumer-terms")!
 
     func donate() { NSWorkspace.shared.open(Self.donateURL) }

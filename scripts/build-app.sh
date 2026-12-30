@@ -8,9 +8,10 @@
 #   ./scripts/build-app.sh --debug
 #
 # Environment:
-#   CLATCH_SIGN_IDENTITY   codesign identity ("Developer ID Application: …").
-#                          Unset → ad-hoc signature (fine for local testing).
-#   CLATCH_BUILD_NUMBER    CFBundleVersion (CI passes the run number).
+#   SIGN_IDENTITY   codesign identity ("Developer ID Application: …") for your
+#                   own builds. Unset → ad-hoc signature (fine for testing, and
+#                   what CI uses). Releases are signed by firmar.yml, not here.
+#   BUILD_NUMBER    CFBundleVersion (the workflows pass the run number).
 #
 # Needs Xcode 26 or later (Swift 6.2 and the macOS 26 SDK, which provides
 # Liquid Glass). The binary still runs on macOS 11: newer APIs are gated with
@@ -22,9 +23,9 @@ cd "${REPO_ROOT}"
 
 CONFIGURATION="release"
 [[ "${1:-}" == "--debug" ]] && CONFIGURATION="debug"
-SIGN_IDENTITY="${CLATCH_SIGN_IDENTITY:-}"
+SIGN_IDENTITY="${SIGN_IDENTITY:-}"
 VERSION="$(tr -d '[:space:]' < VERSION)"
-BUILD_NUMBER="${CLATCH_BUILD_NUMBER:-${VERSION}}"
+BUILD_NUMBER="${BUILD_NUMBER:-${VERSION}}"
 ARCHS=(arm64 x86_64)
 MIN_MACOS="11.0"
 DIST="${REPO_ROOT}/dist"
@@ -97,7 +98,7 @@ if [[ -n "${SIGN_IDENTITY}" ]]; then
   SIGN_FLAGS=(--force --sign "${SIGN_IDENTITY}" --timestamp --options runtime)
   APP_FLAGS=(--entitlements "${REPO_ROOT}/Resources/Clatch.entitlements")
 else
-  log "Ad-hoc signing (set CLATCH_SIGN_IDENTITY for a distributable build)"
+  log "Ad-hoc signing (set SIGN_IDENTITY for a distributable build)"
   SIGN_FLAGS=(--force --sign - --timestamp=none)
   APP_FLAGS=()
 fi

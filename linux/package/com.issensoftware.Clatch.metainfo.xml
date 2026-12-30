@@ -18,7 +18,7 @@
     <p>Clatch never reads, stores or sends your credentials: it only moves Claude's own data folders on your computer.</p>
   </description>
   <launchable type="desktop-id">com.issensoftware.Clatch.desktop</launchable>
-  <url type="homepage">https://github.com/AA-EION/Clatch</url>
-  <url type="bugtracker">https://github.com/AA-EION/Clatch/issues</url>
+  <url type="homepage">https://github.com/Issen-Software-Group/Clatch</url>
+  <url type="bugtracker">https://github.com/Issen-Software-Group/Clatch/issues</url>
   <content_rating type="oars-1.1"/>
 </component>

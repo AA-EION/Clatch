@@ -1,0 +1,331 @@
+# Compila, firma, notariza y deja un release en BORRADOR.
+# Guía: repositorio privado de firma de la organización. El archivo debe llamarse firmar.yml:
+# la organización solo permite que lo inicie la cuenta dueña.
+name: Firmar release
+
+on:
+  workflow_dispatch:      # nunca push, pull_request, pull_request_target ni workflow_run
+    inputs:
+      version:
+        description: "Versión, por ejemplo 1.2.0 o 1.2.0-beta.1"
+        required: true
+        type: string
+      solo_compilar:
+        description: "Probar la compilación sin firmar ni publicar"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmar-release
+  cancel-in-progress: false
+
+env:
+  APP_NAME: Clatch        # nombre de la app, sin .app
+  MACOS_FORMAT: dmg       # dmg, pkg o ambos
+
+# runs-on: pon en cada job el runner que use el proyecto. La limpieza funciona igual en cualquiera.
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - id: v
+        env:
+          VERSION: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ONLY: ${{ inputs.solo_compilar }}
+        run: |
+          set -euo pipefail
+          [ "$BUILD_ONLY" = true ] || [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ] || { echo "::error::Inicia la firma desde $DEFAULT_BRANCH"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::Versión no válida"; exit 1; }
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" >/dev/null 2>&1; then
+            echo "::error::El tag v$VERSION ya existe; usa otra versión"; exit 1
+          fi
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+  # ---------- Compilación: sin secretos ----------
+  compilar-macos:
+    needs: validar
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Comprobar que la versión coincide con VERSION
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          # Una preliminar lleva sufijo en el tag, no en la app: 1.2.0-beta.1 compila la 1.2.0.
+          ARCHIVO="$(tr -d '[:space:]' < VERSION)"
+          [ "${VERSION%%-*}" = "$ARCHIVO" ] || { echo "::error::VERSION dice $ARCHIVO y pediste $VERSION"; exit 1; }
+      - name: Elegir el Xcode más nuevo
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          xcodebuild -version
+      - name: Pruebas
+        run: swift test
+      - name: Compilar
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          ./scripts/build-app.sh
+          ./scripts/make-dmg.sh --layout
+      - name: Empaquetar
+        run: |
+          set -euo pipefail
+          mkdir -p paquete
+          ditto -c -k --keepParent "dist/$APP_NAME.app" paquete/app.zip
+          # Apple Events: entregar los enlaces de inicio de sesión al Claude que los pidió.
+          cp Resources/Clatch.entitlements paquete/entitlements.plist
+          # Imagen con la ventana de instalación ya armada. La firma solo cambia la app de dentro.
+          mv dist/layout.dmg paquete/layout.dmg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: sin-firmar-macos, path: paquete/, retention-days: 1, if-no-files-found: error }
+
+  # ---------- Firma de macOS ----------
+  firmar-macos:
+    needs: compilar-macos
+    if: ${{ !inputs.solo_compilar && github.triggering_actor == github.actor }}   # nadie más puede repetirla
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      # Va al principio, por si un corte dejó algo, y al final, aunque la firma falle o se cancele.
+      - &limpiar-macos
+        name: Borrar certificado, llavero y archivos de la firma
+        if: ${{ always() }}
+        run: |
+          set -uo pipefail
+          KC="${RUNNER_TEMP:?}/firma.keychain-db"
+          hdiutil detach -force "$RUNNER_TEMP/firma-montado" >/dev/null 2>&1 || true
+          security delete-keychain "$KC" 2>/dev/null || true
+          # Si el archivo ya no existe, el llavero puede seguir en la lista de la máquina.
+          QUEDAN=()
+          while IFS= read -r k; do [ "$k" = "$KC" ] || QUEDAN+=("$k"); done < <(
+            security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$//')
+          if security list-keychains -d user | grep -F "$KC" >/dev/null; then
+            security list-keychains -d user -s ${QUEDAN[@]+"${QUEDAN[@]}"}
+          fi
+          rm -rf "$KC" "$RUNNER_TEMP/firma.p12" "$RUNNER_TEMP/firma-trabajo" "$RUNNER_TEMP/firma-montado" "$RUNNER_TEMP/notaria.json" entrada salida
+          for f in "$KC" "$RUNNER_TEMP/firma.p12" "$RUNNER_TEMP/firma-trabajo" "$RUNNER_TEMP/firma-montado" entrada salida; do
+            [ ! -e "$f" ] || { echo "::error::No se pudo borrar $f"; exit 1; }
+          done
+          if security list-keychains -d user | grep -F "$KC" >/dev/null; then
+            echo "::error::El llavero temporal sigue registrado en la máquina"; exit 1
+          fi
+          # Solo si lo puso esta firma. Es público: si un corte lo deja, no es un riesgo.
+          if [ -e "$RUNNER_TEMP/firma-g2.puesto" ]; then
+            security delete-certificate -Z "$(cat "$RUNNER_TEMP/firma-g2.puesto")" "$HOME/Library/Keychains/login.keychain-db" ||
+              { echo "::error::No se pudo quitar el certificado intermedio"; exit 1; }
+            rm -f "$RUNNER_TEMP/firma-g2.puesto"
+          fi
+          if security find-identity -v | grep 'Developer ID' >/dev/null; then
+            echo "::warning::Esta máquina tiene instalado un certificado Developer ID ajeno a este workflow. Quítalo."
+          fi
+          echo "Limpio"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: sin-firmar-macos, path: entrada }
+
+      - name: Importar el certificado en un llavero temporal
+        env:
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KC="$RUNNER_TEMP/firma.keychain-db"
+          P12="$RUNNER_TEMP/firma.p12"
+          trap 'rm -f "$P12"' EXIT
+          [ -n "$MAC_CERT_P12_BASE64" ] || { echo "::error::El repositorio no recibe los secretos de la organización"; exit 1; }
+          CLAVE="$(openssl rand -hex 24)"
+          echo "::add-mask::$CLAVE"
+          printf '%s' "$MAC_CERT_P12_BASE64" | base64 --decode > "$P12"
+          security create-keychain -p "$CLAVE" "$KC"
+          security set-keychain-settings -lut 5400 "$KC"
+          security unlock-keychain -p "$CLAVE" "$KC"
+          security import "$P12" -P "$MAC_CERT_PASSWORD" -f pkcs12 -k "$KC" \
+            -T /usr/bin/codesign -T /usr/bin/pkgbuild
+          # Intermedio público de Apple. Los Mac de GitHub lo traen; uno recién instalado no, y sin él el certificado no vale.
+          # codesign no lo encuentra en un llavero temporal: va en el de inicio de sesión y se quita al limpiar.
+          G2_SHA=F16CD3C54C7F83CEA4BF1A3E6A0819C8AAA8E4A1528FD144715F350643D2DF3A
+          if ! security find-certificate -a -Z -c "Developer ID Certification Authority" | grep "$G2_SHA" >/dev/null; then
+            G2="$RUNNER_TEMP/firma-g2.cer"
+            curl -fsS --retry 3 https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$G2"
+            echo "$G2_SHA  $G2" | shasum -a 256 -c - >/dev/null ||
+              { echo "::error::El certificado intermedio de Apple no es el esperado"; exit 1; }
+            echo "$G2_SHA" > "$RUNNER_TEMP/firma-g2.puesto"
+            security import "$G2" -k "$HOME/Library/Keychains/login.keychain-db"
+          fi
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$CLAVE" "$KC" >/dev/null
+          LLAVEROS=("$KC")
+          while IFS= read -r k; do LLAVEROS+=("$k"); done < <(
+            security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$//')
+          security list-keychains -d user -s "${LLAVEROS[@]}"
+          if /usr/bin/openssl pkcs12 -in "$P12" -nokeys -passin env:MAC_CERT_PASSWORD 2>/dev/null |
+            awk '/^ *issuer/ && /Developer ID Certification Authority/ && !/G2/ {m=1} END {exit !m}'; then
+            echo "::warning::Hay un certificado que no es G2: no sirve para firmar después del 1 de febrero de 2027"
+          fi
+          LISTA="$(security find-identity -v "$KC")"
+          APP_ID="$(awk '/"Developer ID Application:/ && !n++ {print $2}' <<<"$LISTA")"
+          PKG_ID="$(awk -F'"' '/"Developer ID Installer:/ && !n++ {print $2}' <<<"$LISTA")"
+          [ -n "$APP_ID" ] || { echo "::error::Falta un Developer ID Application válido"; exit 1; }
+          { echo "APP_ID=$APP_ID"; echo "PKG_ID=$PKG_ID"; } >> "$GITHUB_ENV"
+
+      - name: Firmar
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          TRABAJO="$RUNNER_TEMP/firma-trabajo"
+          KC="$RUNNER_TEMP/firma.keychain-db"   # solo se firma con este llavero
+          mkdir -p "$TRABAJO/dmg" salida
+          # Firma primero el código interno y al final la app.
+          firmar_uno() {   # firmar_uno RUTA [entitlements por defecto]
+            local previos="$TRABAJO/previos.plist" args=(--force --timestamp --options runtime --keychain "$KC" --sign "$APP_ID")
+            # Conserva los permisos que el componente ya traía; si no tenía, usa los indicados.
+            codesign -d --entitlements - --xml "$1" > "$previos" 2>/dev/null || : > "$previos"
+            if [ -s "$previos" ]; then
+              plutil -remove 'com\.apple\.security\.get-task-allow' "$previos" >/dev/null 2>&1 || true
+              args+=(--entitlements "$previos")
+            elif [ -n "${2:-}" ]; then
+              args+=(--entitlements "$2")
+            fi
+            codesign "${args[@]}" "$1"
+          }
+          firmar_app() {
+            local app="$1" ent="$2" omitir="$TRABAJO/omitir" bundles="$TRABAJO/bundles" plist b exe f tipo
+            : > "$omitir"; : > "$bundles"
+            # Todo directorio con Info.plist y ejecutable es un bundle: app, framework, xpc, appex, systemextension...
+            while IFS= read -r -d '' plist; do
+              exe="$(plutil -extract CFBundleExecutable raw -o - "$plist" 2>/dev/null || true)"
+              [ -n "$exe" ] || continue
+              case "$plist" in
+                */Resources/Info.plist) b="$(dirname "$(dirname "$plist")")"; f="$b/$exe" ;;   # framework con versiones
+                */Contents/Info.plist)  b="$(dirname "$(dirname "$plist")")"; f="$b/Contents/MacOS/$exe" ;;
+                *)                      b="$(dirname "$plist")"; f="$b/$exe" ;;
+              esac
+              [ -f "$f" ] || continue
+              echo "$f" >> "$omitir"
+              [ "$b" = "$app" ] || echo "$b" >> "$bundles"
+            done < <(find "$app" -name Info.plist -print0)
+            # 1) Código suelto: bibliotecas y ejecutables auxiliares
+            while IFS= read -r -d '' f; do
+              tipo="$(file -b "$f")"
+              [[ "$tipo" == *Mach-O* ]] || continue
+              grep -Fxq -- "$f" "$omitir" && continue
+              if [[ "$tipo" == *executable* ]]; then firmar_uno "$f" "$ent"; else firmar_uno "$f"; fi
+            done < <(find "$app/Contents" -type f -print0)
+            # 2) Bundles internos, del más profundo al más externo
+            while IFS= read -r b; do
+              case "$b" in *.app) firmar_uno "$b" "$ent" ;; *) firmar_uno "$b" ;; esac
+            done < <(awk -F/ '{print NF "\t" $0}' "$bundles" | sort -rn | cut -f2-)
+            # 3) La app, con los permisos del proyecto
+            if [ -n "$ent" ]; then
+              codesign --force --timestamp --options runtime --entitlements "$ent" --keychain "$KC" --sign "$APP_ID" "$app"
+            else
+              firmar_uno "$app"
+            fi
+            codesign --verify --deep --strict --verbose=2 "$app"
+          }
+
+          ENT=""
+          [ -f entrada/entitlements.plist ] && ENT="$PWD/entrada/entitlements.plist"
+          ditto -x -k entrada/app.zip "$TRABAJO/dmg"
+          APP="$TRABAJO/dmg/$APP_NAME.app"
+          [ -d "$APP" ] || { echo "::error::No existe $APP_NAME.app"; exit 1; }
+          firmar_app "$APP" "$ENT"
+          if [ "$MACOS_FORMAT" != dmg ]; then
+            [ -n "$PKG_ID" ] || { echo "::error::Falta Developer ID Installer"; exit 1; }
+            mkdir -p "$TRABAJO/raiz"; ditto "$APP" "$TRABAJO/raiz/$APP_NAME.app"
+            pkgbuild --analyze --root "$TRABAJO/raiz" "$TRABAJO/componentes.plist"
+            # Sin esto, el instalador podría actualizar otra copia de la app en vez de /Applications.
+            plutil -replace 0.BundleIsRelocatable -bool NO "$TRABAJO/componentes.plist"
+            ID="$(plutil -extract CFBundleIdentifier raw -o - "$APP/Contents/Info.plist")"
+            pkgbuild --root "$TRABAJO/raiz" --component-plist "$TRABAJO/componentes.plist" \
+              --identifier "$ID.pkg" --version "$VERSION" --install-location /Applications \
+              --keychain "$KC" --timestamp --sign "$PKG_ID" "salida/$APP_NAME.pkg"
+          fi
+          if [ "$MACOS_FORMAT" != pkg ]; then
+            # La imagen viene armada de la compilación, con el fondo y los iconos en su sitio.
+            DMG="salida/$APP_NAME-$VERSION-macOS-Universal.dmg"; MONTADO="$RUNNER_TEMP/firma-montado"
+            mkdir -p "$MONTADO"
+            trap 'hdiutil detach -force "$MONTADO" >/dev/null 2>&1 || true' EXIT
+            hdiutil attach -readwrite -nobrowse -noautoopen -mountpoint "$MONTADO" entrada/layout.dmg >/dev/null
+            rm -rf "${MONTADO:?}/$APP_NAME.app"
+            ditto "$APP" "$MONTADO/$APP_NAME.app"
+            codesign --verify --deep --strict "$MONTADO/$APP_NAME.app"
+            rm -rf "$MONTADO/.fseventsd" "$MONTADO/.Trashes"
+            sync
+            hdiutil detach "$MONTADO" || { sleep 5; hdiutil detach -force "$MONTADO"; }
+            hdiutil convert entrada/layout.dmg -format UDZO -imagekey zlib-level=9 -o "$DMG"
+            codesign --force --timestamp --keychain "$KC" --sign "$APP_ID" "$DMG"
+          fi
+
+      - name: Notarizar
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          AUTH=(--apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID")
+          R="$RUNNER_TEMP/notaria.json"
+          for f in salida/*; do
+            xcrun notarytool submit "$f" "${AUTH[@]}" --wait --timeout 30m --output-format json > "$R" || true
+            cat "$R"; echo
+            ID="$(plutil -extract id raw -o - "$R")"
+            ESTADO="$(plutil -extract status raw -o - "$R")"
+            xcrun notarytool log "$ID" "${AUTH[@]}" || true
+            [ "$ESTADO" = Accepted ] || { echo "::error::Notarización de $f: $ESTADO"; exit 1; }
+            xcrun stapler staple "$f"
+            xcrun stapler validate "$f"
+            # Lo que decide el Mac de una persona al abrir la descarga.
+            spctl --assess --type open --context context:primary-signature --verbose=2 "$f"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: final-macos, path: salida/, retention-days: 1, if-no-files-found: error }
+
+      - *limpiar-macos
+
+  # ---------- Release en borrador: sin secretos de firma ----------
+  release:
+    needs: [validar, firmar-macos]
+    if: ${{ !inputs.solo_compilar && github.triggering_actor == github.actor }}   # nadie más puede repetirla
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: final-macos, path: final/macos }
+      - name: Crear el borrador
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.validar.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Ya existe un release o borrador $TAG. Bórralo o usa otra versión."; exit 1
+          fi
+          mkdir plano
+          while IFS= read -r -d '' f; do
+            d="plano/$(basename "$f" | tr ' ' '-')"
+            [ ! -e "$d" ] || { echo "::error::Nombre repetido: $d"; exit 1; }
+            cp "$f" "$d"
+          done < <(find final -type f -print0)
+          (cd plano && sha256sum -- * > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt .)
+          OPC=(); [[ "$TAG" == *-* ]] && OPC+=(--prerelease)   # 1.2.0-beta.1 siempre es preliminar
+          # Un borrador no crea el tag: lo crea la cuenta dueña al pulsar "Publish release".
+          gh release create "$TAG" plano/* --draft --target "$GITHUB_SHA" --title "$APP_NAME $TAG" --generate-notes "${OPC[@]}"
+          { echo "Borrador creado. Revísalo en Releases y pulsa Publish release."; echo; echo '```'; cat plano/SHA256SUMS.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

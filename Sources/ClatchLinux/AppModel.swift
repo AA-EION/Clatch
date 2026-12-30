@@ -822,7 +822,7 @@ final class AppModel {
     // MARK: - Links and folders
 
     static let donateURL = "https://www.paypal.com/donate/?business=juanesgtgt2%40gmail.com&no_recurring=0&item_name=Issen+Software+Group"
-    static let projectURL = "https://github.com/AA-EION/Clatch"
+    static let projectURL = "https://github.com/Issen-Software-Group/Clatch"
     static let termsURL = "https://www.anthropic.com/legal/consumer-terms"
 
     func openURI(_ uri: String) {

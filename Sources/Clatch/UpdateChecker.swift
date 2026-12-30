@@ -14,7 +14,7 @@ final class UpdateChecker {
         let page: URL
     }
 
-    static let releasesAPI = URL(string: "https://api.github.com/repos/AA-EION/Clatch/releases?per_page=15")!
+    static let releasesAPI = URL(string: "https://api.github.com/repos/Issen-Software-Group/Clatch/releases?per_page=15")!
     private let defaults = UserDefaults.standard
     private let lastCheckKey = "lastUpdateCheck"
     private var checking = false

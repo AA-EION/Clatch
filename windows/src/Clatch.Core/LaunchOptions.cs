@@ -223,7 +223,7 @@ public static class CodeSessions
                 title = First(doc.RootElement, "title", "name", "summary", "customTitle", "displayName") ?? "";
                 var path = First(doc.RootElement, "cwd", "workingDirectory", "projectPath", "folder", "path") ?? "";
                 folder = path.Contains("scratch-workspaces", StringComparison.OrdinalIgnoreCase) ? "(no folder)"
-                       : path.Length == 0 ? "" : Path.GetFileName(path.Replace('/', '\\').TrimEnd('\\'));
+                       : path.Length == 0 ? "" : path.Replace('/', '\\').TrimEnd('\\').Split('\\')[^1];
             }
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { }

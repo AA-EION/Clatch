@@ -25,7 +25,7 @@ public enum ReleaseCheck {
         public init(version: String, page: URL) { self.version = version; self.page = page }
     }
 
-    public static let releasesAPI = URL(string: "https://api.github.com/repos/AA-EION/Clatch/releases?per_page=15")!
+    public static let releasesAPI = URL(string: "https://api.github.com/repos/Issen-Software-Group/Clatch/releases?per_page=15")!
 
     /// The process-wide session (ephemeral: no cookie store or cache folders in the user's home).
     /// Never invalidated and never released, on purpose (see above).

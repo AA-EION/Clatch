@@ -1,0 +1,32 @@
+name: Problem
+description: Something in Clatch does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Do not include personal data, serial numbers or licenses. You can write in English or Spanish.
+  - type: input
+    id: version
+    attributes:
+      label: Clatch version
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System version and computer model
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps, what happened and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: Error message
+      description: Copy the exact text. Remove names or paths you do not want to share.
