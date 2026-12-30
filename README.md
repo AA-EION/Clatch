@@ -109,7 +109,8 @@ systems Claude Desktop for Linux supports.
 ### Updating
 
 Quit Clatch (menu bar icon › **Quit Clatch**), download the new .dmg and replace the app in
-Applications. Your accounts stay as they are. On Windows run the new installer; on Linux install the
+Applications. Your accounts stay as they are. Coming from a beta on macOS, your settings stay too, but turn on **Open
+Clatch at login** again if you used it, and macOS asks once more before Clatch hands a sign-in link to Claude. On Windows run the new installer; on Linux install the
 new .deb the same way as the first.
 
 ### Uninstalling

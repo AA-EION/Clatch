@@ -25,5 +25,6 @@ CI runs the quick tests on drafts, and everything once a pull request is ready f
 
 - macOS 11 to 14. The build only checks that the binary targets macOS 11.
 - Switching with a real Claude Desktop and real accounts: CI has neither.
-- Updating from a published version, on any system.
+- Updating from a published version on Windows and Linux. On macOS CI updates from beta 4 and checks the settings, not
+  the login entry, the launchers or the `claude://` links.
 - Debian, and Linux desktops with a real session.

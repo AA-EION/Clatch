@@ -11,7 +11,7 @@
     <key>CFBundleDisplayName</key>
     <string>Clatch</string>
     <key>CFBundleIdentifier</key>
-    <string>com.issen.clatch</string>
+    <string>com.issensoftware.clatch</string>
     <key>CFBundleExecutable</key>
     <string>Clatch</string>
     <key>CFBundlePackageType</key>
@@ -44,13 +44,13 @@
     <array>
         <dict>
             <key>CFBundleURLName</key>
-            <string>com.issen.clatch.profile-link</string>
+            <string>com.issensoftware.clatch.profile-link</string>
             <key>CFBundleURLSchemes</key>
             <array><string>clatch</string></array>
         </dict>
         <dict>
             <key>CFBundleURLName</key>
-            <string>com.issen.clatch.sign-in-router</string>
+            <string>com.issensoftware.clatch.sign-in-router</string>
             <key>CFBundleURLSchemes</key>
             <array><string>claude</string></array>
             <key>LSHandlerRank</key>

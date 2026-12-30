@@ -81,7 +81,7 @@ final class LinkRouter {
 
     /// Makes Clatch (on) or Claude (off) the app for claude:// links.
     static func setHandler(clatch: Bool) {
-        let bundleID = clatch ? (Bundle.main.bundleIdentifier ?? "com.issen.clatch") : ClaudeApp.bundleIdentifier
+        let bundleID = clatch ? (Bundle.main.bundleIdentifier ?? "com.issensoftware.clatch") : ClaudeApp.bundleIdentifier
         let appURL = clatch ? Bundle.main.bundleURL : ClaudeApp.url
         if #available(macOS 12.0, *), let appURL {
             NSWorkspace.shared.setDefaultApplication(at: appURL, toOpenURLsWithScheme: "claude") { error in

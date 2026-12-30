@@ -2,16 +2,18 @@
 // Copyright (C) 2026 Issen Software Group
 
 import AppKit
+import ClatchCore
 
 /// The end of an uninstall: what macOS keeps about Clatch, then the app itself.
 /// The profiles were already dealt with (see AppModel.uninstall).
 @MainActor
 enum Uninstaller {
-    private static var bundleID: String { Bundle.main.bundleIdentifier ?? "com.issen.clatch" }
+    /// Clatch's identifier and the one the betas had: an update from a beta leaves its settings behind.
+    private static var bundleIDs: [String] { [Bundle.main.bundleIdentifier ?? "com.issensoftware.clatch", LegacyIdentifier.bundleID] }
 
     static func removeAppAndQuit() {
         Log.remove()
-        run("/usr/bin/tccutil", ["reset", "All", bundleID]) // the Automation permission
+        for id in bundleIDs { run("/usr/bin/tccutil", ["reset", "All", id]) } // the Automation permission
         removeLeftoversAfterExit()
 
         let app = Bundle.main.bundleURL
@@ -38,16 +40,18 @@ enum Uninstaller {
     /// arguments, never put into the script.
     private static func removeLeftoversAfterExit() {
         let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-        let paths = ["Preferences/\(bundleID).plist", "Caches/\(bundleID)", "HTTPStorages/\(bundleID)",
-                     "HTTPStorages/\(bundleID).binarycookies", "Saved Application State/\(bundleID).savedState"]
-            .map { library.appendingPathComponent($0).path }
+        let paths = bundleIDs.flatMap { id in
+            ["Preferences/\(id).plist", "Caches/\(id)", "HTTPStorages/\(id)",
+             "HTTPStorages/\(id).binarycookies", "Saved Application State/\(id).savedState"]
+        }.map { library.appendingPathComponent($0).path }
         let script = """
-        pid=$1; id=$2; shift 2
+        pid=$1; id=$2; beta=$3; shift 3
         while /bin/kill -0 "$pid" 2>/dev/null; do /bin/sleep 0.2; done
         /usr/bin/defaults delete "$id" 2>/dev/null
+        /usr/bin/defaults delete "$beta" 2>/dev/null
         /bin/rm -rf "$@"
         """
-        run("/bin/sh", ["-c", script, "clatch-uninstall", String(getpid()), bundleID] + paths, wait: false)
+        run("/bin/sh", ["-c", script, "clatch-uninstall", String(getpid())] + bundleIDs + paths, wait: false)
     }
 
     private static func run(_ tool: String, _ arguments: [String], wait: Bool = true) {

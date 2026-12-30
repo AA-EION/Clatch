@@ -95,7 +95,8 @@ final class AppModel: ObservableObject {
 
     // MARK: - Lifecycle
 
-    func start() {
+    /// `cameFromBeta`: first start after a beta that had another bundle identifier.
+    func start(cameFromBeta: Bool = false) {
         HotKeyCenter.shared.onPress = { [weak self] in self?.hotKeyPressed() }
         hotKeyRegistration = HotKeyCenter.shared.register(hotKey)
         overlay.onChoose = { [weak self] id in self?.open(id) }
@@ -116,6 +117,9 @@ final class AppModel: ObservableObject {
         syncShortcuts()
         // Routing hygiene: claude:// must reach Claude whenever routing is off.
         if !(preferences.routeSignIns && sideBySide) && LinkRouter.clatchIsHandler { LinkRouter.setHandler(clatch: false) }
+        // The links were assigned to the beta's identifier.
+        if cameFromBeta, preferences.routeSignIns, sideBySide, !LinkRouter.clatchIsHandler { LinkRouter.setHandler(clatch: true) }
+        if cameFromBeta { Log.write("Copied the settings of the beta") }
         checkForUpdates()
         Log.write("Clatch \(version) started; \(sideBySide ? "side by side" : "one at a time"); \(state.accounts.count) profile(s)")
     }
