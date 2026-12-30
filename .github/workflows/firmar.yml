@@ -91,6 +91,25 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: sin-firmar-macos, path: paquete/, retention-days: 1, if-no-files-found: error }
 
+  compilar-windows:
+    needs: validar
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { dotnet-version: "10.0.x" }
+      - name: Probar y compilar
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./windows/scripts/build.ps1 -NoInstaller
+          New-Item -ItemType Directory app | Out-Null
+          Move-Item windows/out/win-x64, windows/out/win-arm64 app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: windows-sin-firmar, path: app/, retention-days: 1, if-no-files-found: error }
+
   # ---------- Firma de macOS ----------
   firmar-macos:
     needs: compilar-macos
@@ -330,9 +349,149 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: ventana-macos, path: capturas/, retention-days: 7, if-no-files-found: warn }
 
+  # ---------- Windows: firmar la app, empaquetar y firmar el instalador ----------
+  firmar-windows:
+    needs: compilar-windows
+    if: ${{ !inputs.solo_compilar && github.triggering_actor == github.actor }}   # nadie más puede repetirla
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      # Se omite en las máquinas de GitHub, que se destruyen al terminar. Va al principio y al final.
+      # Desinstala SimplySign para que cada firma lo descargue y compruebe de nuevo.
+      - &limpiar-windows
+        name: Borrar sesión, certificado y archivos de la firma
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-Process SimplySignDesktop -ErrorAction SilentlyContinue | Stop-Process -Force
+          $claves = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+          Get-ItemProperty $claves -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like '*SimplySign*' -and $_.PSChildName -like '{*}' } | ForEach-Object {
+              $p = Start-Process msiexec.exe -ArgumentList '/x', $_.PSChildName, '/quiet', '/norestart' -PassThru -Wait
+              if ($p.ExitCode -notin 0, 1605, 3010) { throw "No se pudo desinstalar SimplySign ($($p.ExitCode))" }
+            }
+          $certs = { Get-ChildItem Cert:\CurrentUser\My | Where-Object Issuer -Match 'Certum|Asseco' }
+          & $certs | Remove-Item
+          $restos = 'HKCU:\Software\Certum\SimplySign', 'app', 'final'
+          foreach ($r in $restos) { if (Test-Path $r) { Remove-Item $r -Recurse -Force } }
+          if ((& $certs) -or (Test-Path "$env:ProgramFiles\Certum\SimplySign Desktop\SimplySignDesktop.exe")) {
+            throw 'Quedaron restos de SimplySign en la máquina'
+          }
+          Write-Host 'Limpio'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: windows-sin-firmar, path: app }
+      # Descarga SimplySign desde Certum, comprueba su huella e inicia sesión.
+      - uses: TIANLI0/codesign@45456fa876156bc520dbafdde61b9340c200acf1
+        with:
+          email: ${{ secrets.CERTUM_EMAIL }}
+          otpauth: ${{ secrets.CERTUM_OTPAUTH }}
+          thumbprint: ${{ vars.CERTUM_THUMBPRINT }}
+      # Solo lo propio: el resto es de Microsoft y ya viene firmado.
+      - uses: TIANLI0/codesign/sign@45456fa876156bc520dbafdde61b9340c200acf1
+        with:
+          root: app
+          files: |
+            win-x64/Clatch.exe
+            win-arm64/Clatch.exe
+          description: ${{ env.APP_NAME }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: windows-firmado, path: app/, retention-days: 1, if-no-files-found: error }
+      - if: ${{ always() }}
+        uses: TIANLI0/codesign/logout@45456fa876156bc520dbafdde61b9340c200acf1
+      - *limpiar-windows
+
+  # Sin secretos. Solo empaqueta lo ya firmado.
+  empaquetar-windows:
+    needs: firmar-windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: windows-firmado, path: app }
+      - name: Crear el instalador
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($f in 'app/win-x64/Clatch.exe', 'app/win-arm64/Clatch.exe') {
+            if ((Get-AuthenticodeSignature $f).Status -ne 'Valid') { throw "$f llegó sin una firma válida" }
+          }
+          New-Item -ItemType Directory -Force windows/out, instalador | Out-Null
+          Move-Item app/win-x64, app/win-arm64 windows/out
+          # Usa el Inno Setup que trae la máquina de GitHub.
+          ./windows/scripts/build.ps1 -InstallerOnly
+          Move-Item windows/out/Clatch-*-windows-setup.exe "instalador/$env:APP_NAME-$env:VERSION-windows-setup.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: instalador-sin-firmar, path: instalador/, retention-days: 1, if-no-files-found: error }
+
+  firmar-instalador:
+    needs: empaquetar-windows
+    if: ${{ !inputs.solo_compilar && github.triggering_actor == github.actor }}   # nadie más puede repetirla
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - *limpiar-windows
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: instalador-sin-firmar, path: final }
+      # Descarga SimplySign desde Certum, comprueba su huella e inicia sesión.
+      - uses: TIANLI0/codesign@45456fa876156bc520dbafdde61b9340c200acf1
+        with:
+          email: ${{ secrets.CERTUM_EMAIL }}
+          otpauth: ${{ secrets.CERTUM_OTPAUTH }}
+          thumbprint: ${{ vars.CERTUM_THUMBPRINT }}
+      # Firma el instalador. Cambia el patrón a *.msi si corresponde.
+      - uses: TIANLI0/codesign/sign@45456fa876156bc520dbafdde61b9340c200acf1
+        with:
+          root: final
+          files: |
+            *.exe
+          description: ${{ env.APP_NAME }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: final-windows, path: final/, retention-days: 1, if-no-files-found: error }
+      - if: ${{ always() }}
+        uses: TIANLI0/codesign/logout@45456fa876156bc520dbafdde61b9340c200acf1
+      - *limpiar-windows
+
+  # Instala y abre el instalador firmado en otras máquinas, sin secretos. Si no abre, no hay borrador.
+  probar-windows:
+    needs: firmar-instalador
+    strategy:
+      matrix:
+        maquina: [windows-latest, windows-11-arm]   # un instalador, dos compilaciones
+    runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: final-windows, path: final }
+      - name: Instalar y abrir
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Comprobar($f) {
+            $s = Get-AuthenticodeSignature $f
+            if ($s.Status -ne 'Valid') { throw "${f}: $($s.Status)" }
+            if (-not $s.TimeStamperCertificate) { throw "${f}: sin sello de tiempo" }
+            Write-Host "$f válido, $($s.SignerCertificate.Thumbprint), emitido por $($s.SignerCertificate.Issuer)"
+          }
+          $setup = (Get-ChildItem final -Filter *.exe | Select-Object -First 1).FullName
+          Comprobar $setup
+          $i = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=' -Wait -PassThru
+          if ($i.ExitCode) { throw "El instalador terminó con $($i.ExitCode)" }
+          $exe = "$env:LOCALAPPDATA\Programs\Clatch\Clatch.exe"
+          Comprobar $exe
+          $p = Start-Process $exe -PassThru
+          Start-Sleep 8
+          if ($p.HasExited) { throw "La app firmada se cerró al abrir ($($p.ExitCode))" }
+          Stop-Process $p
+
   # ---------- Release en borrador: sin secretos de firma ----------
   release:
-    needs: [validar, firmar-macos, probar-macos]
+    needs: [validar, firmar-macos, probar-macos, firmar-instalador, probar-windows]
     if: ${{ !inputs.solo_compilar && github.triggering_actor == github.actor }}   # nadie más puede repetirla
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -341,6 +500,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: final-macos, path: final/macos }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: final-windows, path: final/windows }
       - name: Crear el borrador
         env:
           GH_TOKEN: ${{ github.token }}
